@@ -1,0 +1,39 @@
+name: Core CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-test-coverage:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake ninja-build g++ libsodium-dev \
+            protobuf-compiler libprotobuf-dev libgtest-dev pkg-config gcovr
+
+      - name: Configure CMake
+        run: >
+          cmake -B build -G Ninja
+          -DFIREFLY_BUILD_TESTS=ON
+          -DFIREFLY_ENABLE_COVERAGE=ON
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Verify line coverage >= 85%
+        run: >
+          gcovr --root . --filter 'core/src/.*'
+          --fail-under-line 85 --print-summary

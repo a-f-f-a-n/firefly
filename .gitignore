@@ -1,0 +1,32 @@
+# Build outputs
+build/
+cmake-build-*/
+*.gcda
+*.gcno
+*.gcov
+coverage*.xml
+coverage*.html
+
+# Compiled binaries and libraries
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+
+# IDE and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Android (Phase 2+)
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+android/.cxx/
+*.apk
+*.aab
+*.keystore
+*.jks

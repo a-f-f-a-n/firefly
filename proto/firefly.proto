@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package firefly.wire.v1;
+
+enum PayloadType {
+  PAYLOAD_TYPE_UNSPECIFIED = 0;
+  PAYLOAD_TYPE_TEXT = 1;
+  PAYLOAD_TYPE_DELIVERY_RECEIPT = 2;
+  PAYLOAD_TYPE_READ_RECEIPT = 3;
+  PAYLOAD_TYPE_PEER_BEACON = 4;
+  // Reserved for Phase 6.
+  PAYLOAD_TYPE_GROUP_TEXT = 10;
+  PAYLOAD_TYPE_FILE_CHUNK = 11;
+}
+
+message TextMessage {
+  string body = 1;
+  int64 client_sent_at_ms = 2;
+}
+
+message ReceiptPayload {
+  string acked_message_id = 1;
+  int64 received_at_ms = 2;
+  uint32 observed_hop_count = 3;
+}
+
+message InnerPayload {
+  uint64 sequence_number = 1;
+  oneof body {
+    TextMessage text = 2;
+    ReceiptPayload receipt = 3;
+  }
+}
+
+message MessageEnvelope {
+  uint32 protocol_version = 1;
+  string message_id = 2;
+  string sender_id = 3;
+  string recipient_id = 4;
+  int64 created_at_ms = 5;
+  int64 expires_at_ms = 6;
+  uint32 hop_count = 7;
+  uint32 max_hops = 8;
+  PayloadType payload_type = 9;
+  bytes ephemeral_public_key = 10;
+  bytes nonce = 11;
+  bytes ciphertext = 12;
+  bytes signature = 13;
+  // 0 in Phase 1; reserved for Phase 5 Spray-and-Wait.
+  uint32 spray_copies = 14;
+}
+
+message PeerBeacon {
+  uint32 protocol_version = 1;
+  string device_id = 2;
+  string display_name = 3;
+  bytes sign_public_key = 4;
+  bytes box_public_key = 5;
+  bool relay_enabled = 6;
+  int64 timestamp_ms = 7;
+  // 0-100, or 255 for unknown.
+  uint32 battery_percent = 8;
+}
+
+message MeshPacket {
+  oneof content {
+    MessageEnvelope envelope = 1;
+    PeerBeacon beacon = 2;
+  }
+}
