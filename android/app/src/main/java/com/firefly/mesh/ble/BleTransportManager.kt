@@ -153,6 +153,9 @@ class BleTransportManager(private val context: Context) : MeshTransport {
     private var scanningRequested: Boolean = false
 
     @Volatile
+    private var batterySavingMode: Boolean = false
+
+    @Volatile
     private var gattServer: BluetoothGattServer? = null
 
     @Volatile
@@ -822,6 +825,27 @@ class BleTransportManager(private val context: Context) : MeshTransport {
         }
     }
 
+    override fun setBatterySavingMode(enabled: Boolean) {
+        val changed = synchronized(lock) {
+            if (batterySavingMode == enabled) {
+                false
+            } else {
+                batterySavingMode = enabled
+                true
+            }
+        }
+        if (!running || !changed) {
+            return
+        }
+        if (discoverable) {
+            startAdvertising()
+        }
+        if (scanningRequested) {
+            stopScanning()
+            startScanning()
+        }
+    }
+
     override fun connectPeer(addressOrId: String) {
         val adapter = bluetoothAdapter()
         if (!running || adapter == null || !adapter.isEnabled) {
@@ -1374,8 +1398,13 @@ class BleTransportManager(private val context: Context) : MeshTransport {
 
         stopAdvertising()
 
+        val advertiseMode = if (batterySavingMode) {
+            AdvertiseSettings.ADVERTISE_MODE_LOW_POWER
+        } else {
+            AdvertiseSettings.ADVERTISE_MODE_BALANCED
+        }
         val settings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+            .setAdvertiseMode(advertiseMode)
             .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
             .setConnectable(true)
             .setTimeout(0)
@@ -1457,8 +1486,13 @@ class BleTransportManager(private val context: Context) : MeshTransport {
         val filter = ScanFilter.Builder()
             .setServiceUuid(ParcelUuid(BleConstants.SERVICE_UUID))
             .build()
+        val scanMode = if (batterySavingMode) {
+            ScanSettings.SCAN_MODE_LOW_POWER
+        } else {
+            ScanSettings.SCAN_MODE_BALANCED
+        }
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
+            .setScanMode(scanMode)
             .build()
 
         try {

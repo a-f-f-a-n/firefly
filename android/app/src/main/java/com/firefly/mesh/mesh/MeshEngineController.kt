@@ -7,6 +7,7 @@ import com.firefly.mesh.data.RoomStorageBridge
 import com.firefly.mesh.data.db.ContactEntity
 import com.firefly.mesh.data.db.ConversationEntity
 import com.firefly.mesh.data.db.FireflyDatabase
+import com.firefly.mesh.data.db.NetworkEventEntity
 import com.firefly.mesh.nativebridge.DeliveredMessageDto
 import com.firefly.mesh.nativebridge.FireflyNative
 import com.firefly.mesh.nativebridge.NativeEventBridge
@@ -15,6 +16,12 @@ import com.firefly.mesh.nativebridge.NativeSendResult
 import com.firefly.mesh.nativebridge.NetworkEventDto
 import com.firefly.mesh.nativebridge.NodeConfigDto
 import com.firefly.mesh.nativebridge.PeerRecordDto
+import com.firefly.mesh.settings.BatteryMonitor
+import com.firefly.mesh.settings.BatteryStatus
+import com.firefly.mesh.settings.EffectiveResourcePolicy
+import com.firefly.mesh.settings.ResourcePolicyEvaluator
+import com.firefly.mesh.settings.ResourceSettings
+import com.firefly.mesh.settings.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -42,7 +49,9 @@ class MeshEngineController(
     private val transport: MeshTransport,
     private val engine: MeshNodeEngine = NativeMeshNodeEngine,
     private val scope: CoroutineScope,
-    private val onTick: () -> Unit = {}
+    private val onTick: () -> Unit = {},
+    private val settingsRepository: SettingsRepository? = null,
+    private val batteryMonitor: BatteryMonitor? = null
 ) {
     @Volatile
     private var coreThread: Thread? = null
@@ -70,6 +79,17 @@ class MeshEngineController(
     private var currentConfig: NodeConfigDto? = null
 
     @Volatile
+    private var userRelayEnabled: Boolean = false
+
+    @Volatile
+    private var userDiscoverable: Boolean = true
+
+    @Volatile
+    private var localDisplayName: String = "Firefly Node"
+
+    private var lastSuspendedForLowBattery: Boolean = false
+
+    @Volatile
     private var cachedBeacon: ByteArray = ByteArray(0)
 
     @Volatile
@@ -87,6 +107,12 @@ class MeshEngineController(
 
     private val _runtimeState = MutableStateFlow(MeshRuntimeState())
     val runtimeState: StateFlow<MeshRuntimeState> = _runtimeState.asStateFlow()
+
+    private val _nodeStats = MutableStateFlow(NativeNodeStats())
+    val nodeStats: StateFlow<NativeNodeStats> = _nodeStats.asStateFlow()
+
+    private val _effectivePolicy = MutableStateFlow(EffectiveResourcePolicy())
+    val effectivePolicy: StateFlow<EffectiveResourcePolicy> = _effectivePolicy.asStateFlow()
 
     val discoveredPeers: StateFlow<List<BlePeerSnapshot>> = transport.discoveredPeers
 
@@ -201,9 +227,26 @@ class MeshEngineController(
                 return@withLock
             }
 
-            val config = NodeConfigDto(
+            batteryMonitor?.start()
+            userRelayEnabled = profile.relayEnabled
+            userDiscoverable = profile.discoverable
+            localDisplayName = profile.username
+
+            val initialSettings = settingsRepository?.settingsFlow?.value ?: ResourceSettings()
+            val initialBattery = currentBatteryStatus()
+            val initialPolicy = ResourcePolicyEvaluator.evaluate(
+                userRelayEnabled = userRelayEnabled,
+                settings = initialSettings,
+                battery = initialBattery,
+                currentlySuspended = false
+            )
+            val config = settingsRepository?.toNodeConfig(
                 displayName = profile.username,
-                relayEnabled = profile.relayEnabled,
+                effectiveRelayEnabled = initialPolicy.relayEnabled,
+                settings = initialSettings
+            ) ?: NodeConfigDto(
+                displayName = profile.username,
+                relayEnabled = initialPolicy.relayEnabled,
                 maxTextPayloadBytes = BleConstants.MAX_TEXT_BYTES
             )
 
@@ -229,6 +272,7 @@ class MeshEngineController(
             } catch (t: Throwable) {
                 identity.signSecretKey.fill(0)
                 identity.boxSecretKey.fill(0)
+                runCatching { batteryMonitor?.stop() }
                 _runtimeState.update {
                     it.copy(
                         isRunning = false,
@@ -239,6 +283,7 @@ class MeshEngineController(
             }
 
             if (handle == 0L) {
+                runCatching { batteryMonitor?.stop() }
                 _runtimeState.update {
                     it.copy(
                         isRunning = false,
@@ -255,13 +300,17 @@ class MeshEngineController(
                     nodeHandle = handle
                     currentConfig = config
                     localDeviceId = profile.deviceId
+                    localDisplayName = profile.username
                     lastDbConnectedCount = 0
                     lastTransportConnectedCount = 0
+                    lastSuspendedForLowBattery = initialPolicy.suspendedForLowBattery
+                    _effectivePolicy.value = initialPolicy
                     false
                 }
             }
 
             if (stoppedDuringInit) {
+                runCatching { batteryMonitor?.stop() }
                 postOnCore { engine.destroyNode(handle) }
                 return@withLock
             }
@@ -272,8 +321,11 @@ class MeshEngineController(
                     if (activeHandle != 0L) {
                         engine.recoverFromStorage(activeHandle)
                         cachedBeacon = runCatching {
-                            engine.createPeerBeacon(activeHandle)
+                            engine.createPeerBeacon(activeHandle, currentBatteryPercentForBeacon())
                         }.getOrDefault(ByteArray(0))
+                        _nodeStats.value = runCatching {
+                            engine.getStats(activeHandle)
+                        }.getOrDefault(NativeNodeStats())
                     }
                 }
             } catch (ce: CancellationException) {
@@ -284,6 +336,21 @@ class MeshEngineController(
 
             if (synchronized(stateLock) { lifecycleGeneration != generation || nodeHandle == 0L }) {
                 return@withLock
+            }
+
+            if (initialPolicy.suspendedForLowBattery) {
+                runCatching {
+                    db.networkEventDao().insert(
+                        NetworkEventEntity(
+                            timestampMs = System.currentTimeMillis(),
+                            category = EVENT_LOW_BATTERY_SUSPEND,
+                            detail = initialPolicy.suspensionReason
+                                ?: "Relaying paused due to low battery",
+                            peerId = "",
+                            messageId = ""
+                        )
+                    )
+                }.onFailure { Log.w(TAG, "Failed to persist low-battery suspend event", it) }
             }
 
             transport.setCallbacks(
@@ -323,7 +390,10 @@ class MeshEngineController(
                                 if (currentHandle == 0L) {
                                     ByteArray(0)
                                 } else {
-                                    engine.createPeerBeacon(currentHandle).also {
+                                    engine.createPeerBeacon(
+                                        currentHandle,
+                                        currentBatteryPercentForBeacon()
+                                    ).also {
                                         cachedBeacon = it.copyOf()
                                     }
                                 }
@@ -333,27 +403,6 @@ class MeshEngineController(
                 }
             )
 
-            synchronized(stateLock) {
-                if (lifecycleGeneration != generation || nodeHandle == 0L) return@withLock
-                startTransportObserversLocked()
-                tickerJob?.cancel()
-                tickerJob = scope.launch {
-                    while (isActive) {
-                        delay(TICK_INTERVAL_MS)
-                        if (nodeHandle != 0L) {
-                            postOnCore {
-                                val activeHandle = nodeHandle
-                                if (activeHandle != 0L) {
-                                    engine.tick(activeHandle)
-                                }
-                            }
-                        }
-                        runCatching { onTick() }
-                            .onFailure { Log.w(TAG, "onTick callback failed", it) }
-                    }
-                }
-            }
-
             val initialPeers = transport.discoveredPeers.value
             lastTransportConnectedCount = initialPeers.count {
                 it.connectionState == PeerConnectionState.CONNECTED
@@ -362,20 +411,61 @@ class MeshEngineController(
             _runtimeState.update {
                 it.copy(
                     isRunning = true,
-                    relayEnabled = profile.relayEnabled,
-                    discoverable = profile.discoverable,
+                    relayEnabled = initialPolicy.relayEnabled,
+                    discoverable = userDiscoverable,
                     discoveredPeerCount = initialPeers.size,
                     connectedPeerCount = lastTransportConnectedCount,
-                    lastError = null
+                    lastError = null,
+                    suspendedForLowBattery = initialPolicy.suspendedForLowBattery,
+                    batteryPercent = initialBattery.levelPercent,
+                    batterySavingMode = initialSettings.batterySavingMode
                 )
             }
 
+            transport.setBatterySavingMode(initialSettings.batterySavingMode)
             transport.start(
                 localDeviceId = profile.deviceId,
                 displayName = profile.username,
-                discoverable = profile.discoverable,
-                relayEnabled = profile.relayEnabled
+                discoverable = userDiscoverable,
+                relayEnabled = initialPolicy.relayEnabled
             )
+            transport.setScanning(initialPolicy.scanningEnabled)
+
+            val startedCleanly = synchronized(stateLock) {
+                if (lifecycleGeneration != generation || nodeHandle == 0L) {
+                    false
+                } else {
+                    startTransportObserversLocked()
+                    startPolicyObserversLocked()
+                    tickerJob?.cancel()
+                    tickerJob = scope.launch {
+                        while (isActive) {
+                            delay(TICK_INTERVAL_MS)
+                            if (nodeHandle != 0L) {
+                                postOnCore {
+                                    val activeHandle = nodeHandle
+                                    if (activeHandle != 0L) {
+                                        engine.tick(activeHandle)
+                                        runCatching {
+                                            _nodeStats.value = engine.getStats(activeHandle)
+                                        }.onFailure {
+                                            Log.w(TAG, "Failed to refresh native mesh node stats", it)
+                                        }
+                                    }
+                                }
+                            }
+                            runCatching { onTick() }
+                                .onFailure { Log.w(TAG, "onTick callback failed", it) }
+                        }
+                    }
+                    true
+                }
+            }
+
+            if (!startedCleanly) {
+                runCatching { transport.stop() }
+                return@withLock
+            }
         }
     }
 
@@ -393,7 +483,11 @@ class MeshEngineController(
             cachedBeacon = ByteArray(0)
             lastDbConnectedCount = 0
             lastTransportConnectedCount = 0
+            lastSuspendedForLowBattery = false
         }
+
+        runCatching { batteryMonitor?.stop() }
+            .onFailure { Log.w(TAG, "Error stopping battery monitor", it) }
 
         runCatching { transport.stop() }
             .onFailure { Log.w(TAG, "Error stopping mesh transport", it) }
@@ -410,7 +504,8 @@ class MeshEngineController(
                 isAdvertising = false,
                 isScanning = false,
                 connectedPeerCount = 0,
-                discoveredPeerCount = 0
+                discoveredPeerCount = 0,
+                suspendedForLowBattery = false
             )
         }
     }
@@ -460,20 +555,96 @@ class MeshEngineController(
     }
 
     fun syncRelayPreferences(relayEnabled: Boolean, discoverable: Boolean) {
-        _runtimeState.update {
-            it.copy(relayEnabled = relayEnabled, discoverable = discoverable)
+        userRelayEnabled = relayEnabled
+        userDiscoverable = discoverable
+        refreshResourcePolicy()
+    }
+
+    fun refreshResourcePolicy() {
+        val settings = settingsRepository?.settingsFlow?.value ?: ResourceSettings()
+        val battery = currentBatteryStatus()
+
+        val policy: EffectiveResourcePolicy
+        val wasSuspended: Boolean
+        val previousScanningEnabled: Boolean
+        val isRunningNow: Boolean
+        val discoverableNow: Boolean
+        val configChanged: Boolean
+        val updatedConfig: NodeConfigDto
+
+        synchronized(stateLock) {
+            wasSuspended = lastSuspendedForLowBattery
+            previousScanningEnabled = _effectivePolicy.value.scanningEnabled
+            policy = ResourcePolicyEvaluator.evaluate(
+                userRelayEnabled = userRelayEnabled,
+                settings = settings,
+                battery = battery,
+                currentlySuspended = wasSuspended
+            )
+            lastSuspendedForLowBattery = policy.suspendedForLowBattery
+            isRunningNow = nodeHandle != 0L && _runtimeState.value.isRunning
+            discoverableNow = userDiscoverable
+            val displayNameNow = localDisplayName
+            updatedConfig = settingsRepository?.toNodeConfig(
+                displayName = displayNameNow,
+                effectiveRelayEnabled = policy.relayEnabled,
+                settings = settings
+            ) ?: (currentConfig ?: NodeConfigDto(
+                displayName = displayNameNow,
+                maxTextPayloadBytes = BleConstants.MAX_TEXT_BYTES
+            )).copy(
+                displayName = displayNameNow,
+                relayEnabled = policy.relayEnabled
+            )
+            configChanged = currentConfig != updatedConfig
+            currentConfig = updatedConfig
+            _effectivePolicy.value = policy
         }
-        transport.updatePreferences(discoverable = discoverable, relayEnabled = relayEnabled)
-        val updatedConfig = (currentConfig ?: NodeConfigDto(
-            maxTextPayloadBytes = BleConstants.MAX_TEXT_BYTES
-        )).copy(relayEnabled = relayEnabled)
-        currentConfig = updatedConfig
-        if (nodeHandle == 0L) return
-        postOnCore {
-            val activeHandle = nodeHandle
-            if (activeHandle != 0L) {
-                engine.updateConfig(activeHandle, updatedConfig)
+
+        _runtimeState.update {
+            it.copy(
+                relayEnabled = policy.relayEnabled,
+                discoverable = discoverableNow,
+                suspendedForLowBattery = policy.suspendedForLowBattery,
+                batteryPercent = battery.levelPercent,
+                batterySavingMode = settings.batterySavingMode
+            )
+        }
+
+        transport.setBatterySavingMode(settings.batterySavingMode)
+        transport.updatePreferences(
+            discoverable = discoverableNow,
+            relayEnabled = policy.relayEnabled
+        )
+        if (isRunningNow && (previousScanningEnabled != policy.scanningEnabled || wasSuspended != policy.suspendedForLowBattery)) {
+            transport.setScanning(policy.scanningEnabled)
+        }
+
+        if (nodeHandle != 0L && (configChanged || wasSuspended != policy.suspendedForLowBattery)) {
+            postOnCore {
+                val activeHandle = nodeHandle
+                val latestConfig = currentConfig
+                if (activeHandle != 0L && latestConfig != null) {
+                    engine.updateConfig(activeHandle, latestConfig)
+                }
             }
+        }
+
+        if (isRunningNow && !wasSuspended && policy.suspendedForLowBattery) {
+            persistNetworkEvent(
+                category = EVENT_LOW_BATTERY_SUSPEND,
+                detail = policy.suspensionReason ?: "Relaying paused due to low battery"
+            )
+        } else if (isRunningNow && wasSuspended && !policy.suspendedForLowBattery) {
+            val detail = if (battery.isCharging) {
+                "Relaying resumed while charging (${battery.levelPercent}%)"
+            } else {
+                "Relaying resumed at ${battery.levelPercent}% battery"
+            }
+            persistNetworkEvent(
+                category = EVENT_LOW_BATTERY_RESUME,
+                detail = detail
+            )
         }
     }
 
@@ -529,6 +700,11 @@ class MeshEngineController(
         transport.setScanning(enabled)
     }
 
+    suspend fun refreshStats() {
+        val stats = getStats() ?: return
+        _nodeStats.value = stats
+    }
+
     suspend fun getStats(): NativeNodeStats? {
         if (nodeHandle == 0L) return null
         return try {
@@ -574,6 +750,54 @@ class MeshEngineController(
                         connectedPeerCount = maxOf(lastDbConnectedCount, lastTransportConnectedCount)
                     )
                 }
+            }
+        }
+    }
+
+    private fun startPolicyObserversLocked() {
+        settingsRepository?.settingsFlow?.let { flow ->
+            observerJobs += scope.launch {
+                flow.collect {
+                    refreshResourcePolicy()
+                }
+            }
+        }
+        batteryMonitor?.batteryStatus?.let { flow ->
+            observerJobs += scope.launch {
+                flow.collect {
+                    refreshResourcePolicy()
+                }
+            }
+        }
+    }
+
+    private fun currentBatteryStatus(): BatteryStatus {
+        return batteryMonitor?.batteryStatus?.value ?: BatteryStatus()
+    }
+
+    private fun currentBatteryPercentForBeacon(): Int {
+        val status = batteryMonitor?.batteryStatus?.value ?: return UNKNOWN_BATTERY_PERCENT
+        return if (status.isUnknown) {
+            UNKNOWN_BATTERY_PERCENT
+        } else {
+            status.levelPercent.coerceIn(0, 100)
+        }
+    }
+
+    private fun persistNetworkEvent(category: String, detail: String) {
+        scope.launch {
+            runCatching {
+                db.networkEventDao().insert(
+                    NetworkEventEntity(
+                        timestampMs = System.currentTimeMillis(),
+                        category = category,
+                        detail = detail,
+                        peerId = "",
+                        messageId = ""
+                    )
+                )
+            }.onFailure {
+                Log.w(TAG, "Failed to persist network event: $category", it)
             }
         }
     }
@@ -627,5 +851,8 @@ class MeshEngineController(
         const val CORE_THREAD_NAME = "firefly-mesh-core"
         const val TICK_INTERVAL_MS = 5_000L
         const val BEACON_TIMEOUT_SECONDS = 2L
+        const val UNKNOWN_BATTERY_PERCENT = 255
+        const val EVENT_LOW_BATTERY_SUSPEND = "low_battery_suspend"
+        const val EVENT_LOW_BATTERY_RESUME = "low_battery_resume"
     }
 }

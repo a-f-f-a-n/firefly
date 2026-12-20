@@ -50,7 +50,10 @@ data class MeshRuntimeState(
     val discoverable: Boolean = true,
     val connectedPeerCount: Int = 0,
     val discoveredPeerCount: Int = 0,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val suspendedForLowBattery: Boolean = false,
+    val batteryPercent: Int = 100,
+    val batterySavingMode: Boolean = false
 )
 
 data class MessageDetailsUi(
@@ -117,6 +120,7 @@ interface MeshTransport : NativeTransportBridge {
     fun stop()
     fun updatePreferences(discoverable: Boolean, relayEnabled: Boolean)
     fun setScanning(enabled: Boolean)
+    fun setBatterySavingMode(enabled: Boolean) {}
     fun connectPeer(addressOrId: String)
     fun disconnectPeer(addressOrId: String)
 }

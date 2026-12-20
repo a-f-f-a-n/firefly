@@ -9,7 +9,7 @@ An offline, decentralized, delay-tolerant mesh messaging application that enable
 | **Phase 1** | Repository foundation, Protobuf wire protocol (`proto/`), portable C++20 routing & crypto core (`core/`), documentation, GoogleTest suite (all 13 core testing scenarios), and CI | Complete |
 | **Phase 2** | Android foundation: Kotlin/Compose scaffold, JNI/NDK bridge, Room/SQLite persistence (all 10 tables), Android Keystore, offline identity & QR verification | Complete |
 | **Phase 3** | BLE discovery/GATT transport, foreground service, direct & multi-hop messaging UI (Chats, Conversation, Nearby, Message Details), and physical test playbook | Complete |
-| **Phase 4** | Resource management, battery-saving mode, live network map, relay dashboard, and diagnostics | Planned |
+| **Phase 4** | Resource management, battery-saving mode, low-battery auto-suspension, live network map, relay dashboard, settings, and diagnostics | Complete |
 | **Phase 5** | Advanced routing strategies (Gossip, Shortest-Path, Spray and Wait, Adaptive) and comparative benchmarks | Planned |
 | **Phase 6** | Offline group communication and Wi-Fi Direct chunked file transfers | Planned |
 | **Phase 7** | Large-scale network simulator (up to 1,000 virtual nodes) reusing the exact same C++20 core | Planned |

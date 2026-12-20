@@ -3,6 +3,7 @@ package com.firefly.mesh
 import android.app.Application
 import android.util.Log
 import com.firefly.mesh.ble.BleTransportManager
+import com.firefly.mesh.data.DiagnosticsRepository
 import com.firefly.mesh.data.IdentityRepository
 import com.firefly.mesh.data.MessagingRepository
 import com.firefly.mesh.data.db.FireflyDatabase
@@ -10,6 +11,8 @@ import com.firefly.mesh.mesh.MeshEngineController
 import com.firefly.mesh.mesh.NativeMeshNodeEngine
 import com.firefly.mesh.nativebridge.FireflyNative
 import com.firefly.mesh.security.AndroidKeystoreKeyWrapper
+import com.firefly.mesh.settings.BatteryMonitor
+import com.firefly.mesh.settings.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +27,18 @@ class FireflyApplication : Application() {
 
     val keyWrapper: AndroidKeystoreKeyWrapper by lazy {
         AndroidKeystoreKeyWrapper()
+    }
+
+    val settingsRepository: SettingsRepository by lazy {
+        SettingsRepository(this)
+    }
+
+    val batteryMonitor: BatteryMonitor by lazy {
+        BatteryMonitor(this)
+    }
+
+    val diagnosticsRepository: DiagnosticsRepository by lazy {
+        DiagnosticsRepository(database)
     }
 
     val identityRepository: IdentityRepository by lazy {
@@ -46,7 +61,9 @@ class FireflyApplication : Application() {
             transport = bleTransportManager,
             engine = NativeMeshNodeEngine,
             scope = applicationScope,
-            onTick = { bleTransportManager.processDueReconnects() }
+            onTick = { bleTransportManager.processDueReconnects() },
+            settingsRepository = settingsRepository,
+            batteryMonitor = batteryMonitor
         )
     }
 

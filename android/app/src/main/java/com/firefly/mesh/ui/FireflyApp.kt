@@ -10,10 +10,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
@@ -47,10 +48,17 @@ private enum class FireflyTab(
     val label: String,
     val icon: ImageVector
 ) {
-    CONTACTS("Contacts", Icons.Rounded.Contacts),
     CHATS("Chats", Icons.Rounded.ChatBubbleOutline),
+    CONTACTS("Contacts", Icons.Rounded.Contacts),
     NEARBY("Nearby", Icons.Rounded.Radar),
-    ACCOUNT("Account", Icons.Rounded.AccountCircle)
+    MAP("Map", Icons.Rounded.Hub),
+    SETTINGS("Settings", Icons.Rounded.Tune)
+}
+
+private enum class SettingsSubScreen {
+    NONE,
+    RELAY_DASHBOARD,
+    DIAGNOSTICS
 }
 
 @Composable
@@ -65,6 +73,11 @@ fun FireflyApp(viewModel: MainViewModel) {
     val nearbyPeers by viewModel.nearbyPeers.collectAsStateWithLifecycle()
     val savedPeers by viewModel.savedPeers.collectAsStateWithLifecycle()
     val meshState by viewModel.meshState.collectAsStateWithLifecycle()
+    val resourceSettings by viewModel.resourceSettings.collectAsStateWithLifecycle()
+    val effectivePolicy by viewModel.effectivePolicy.collectAsStateWithLifecycle()
+    val networkEvents by viewModel.networkEvents.collectAsStateWithLifecycle()
+    val relayDashboard by viewModel.relayDashboard.collectAsStateWithLifecycle()
+    val topologySnapshot by viewModel.topologySnapshot.collectAsStateWithLifecycle()
     val selectedMessageDetails by viewModel.selectedMessageDetails.collectAsStateWithLifecycle()
     val tableCounts by viewModel.tableCounts.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -72,6 +85,7 @@ fun FireflyApp(viewModel: MainViewModel) {
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(FireflyTab.CONTACTS) }
+    var settingsSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.NONE) }
     var isScannerOpen by rememberSaveable { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -137,6 +151,7 @@ fun FireflyApp(viewModel: MainViewModel) {
         if (profile == null) {
             isScannerOpen = false
             selectedTab = FireflyTab.CONTACTS
+            settingsSubScreen = SettingsSubScreen.NONE
             viewModel.closeConversation()
         }
     }
@@ -212,6 +227,33 @@ fun FireflyApp(viewModel: MainViewModel) {
         return
     }
 
+    if (selectedTab == FireflyTab.SETTINGS && settingsSubScreen == SettingsSubScreen.RELAY_DASHBOARD) {
+        RelayDashboardScreen(
+            dashboard = relayDashboard,
+            snackbarHostState = snackbarHostState,
+            snackbarIsError = activeSnackbarIsError,
+            onBack = { settingsSubScreen = SettingsSubScreen.NONE },
+            onRefresh = viewModel::refreshStats
+        )
+        return
+    }
+
+    if (selectedTab == FireflyTab.SETTINGS && settingsSubScreen == SettingsSubScreen.DIAGNOSTICS) {
+        DiagnosticsScreen(
+            events = networkEvents,
+            tableCounts = tableCounts,
+            snackbarHostState = snackbarHostState,
+            snackbarIsError = activeSnackbarIsError,
+            onBack = { settingsSubScreen = SettingsSubScreen.NONE },
+            onRefresh = {
+                viewModel.refreshStats()
+                viewModel.refreshTableCounts()
+            },
+            onClearLogs = viewModel::clearDiagnosticLogs
+        )
+        return
+    }
+
     val myQrUriResult = remember(
         activeProfile.deviceId,
         activeProfile.username,
@@ -256,7 +298,12 @@ fun FireflyApp(viewModel: MainViewModel) {
                 FireflyTab.entries.forEach { tab ->
                     NavigationBarItem(
                         selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
+                        onClick = {
+                            if (tab != FireflyTab.SETTINGS) {
+                                settingsSubScreen = SettingsSubScreen.NONE
+                            }
+                            selectedTab = tab
+                        },
                         icon = {
                             if (tab == FireflyTab.CHATS && totalUnreadCount > 0) {
                                 BadgedBox(
@@ -298,6 +345,16 @@ fun FireflyApp(viewModel: MainViewModel) {
             .padding(innerPadding)
 
         when (selectedTab) {
+            FireflyTab.CHATS -> ChatsScreen(
+                conversations = conversations,
+                contacts = contacts,
+                meshState = meshState,
+                onOpenConversation = viewModel::openConversation,
+                onStartMesh = requestStartMesh,
+                onStopMesh = viewModel::stopMesh,
+                modifier = contentModifier
+            )
+
             FireflyTab.CONTACTS -> ContactsScreen(
                 profile = activeProfile,
                 contacts = contacts,
@@ -314,16 +371,6 @@ fun FireflyApp(viewModel: MainViewModel) {
                 modifier = contentModifier
             )
 
-            FireflyTab.CHATS -> ChatsScreen(
-                conversations = conversations,
-                contacts = contacts,
-                meshState = meshState,
-                onOpenConversation = viewModel::openConversation,
-                onStartMesh = requestStartMesh,
-                onStopMesh = viewModel::stopMesh,
-                modifier = contentModifier
-            )
-
             FireflyTab.NEARBY -> NearbyScreen(
                 meshState = meshState,
                 nearbyPeers = nearbyPeers,
@@ -336,11 +383,27 @@ fun FireflyApp(viewModel: MainViewModel) {
                 modifier = contentModifier
             )
 
-            FireflyTab.ACCOUNT -> AccountScreen(
+            FireflyTab.MAP -> NetworkMapScreen(
+                snapshot = topologySnapshot,
+                recentEvents = networkEvents,
+                modifier = contentModifier
+            )
+
+            FireflyTab.SETTINGS -> SettingsScreen(
                 profile = activeProfile,
-                tableCounts = tableCounts,
+                resourceSettings = resourceSettings,
+                effectivePolicy = effectivePolicy,
+                relayDashboard = relayDashboard,
+                eventCount = networkEvents.size,
                 isBusy = isBusy,
+                onOpenRelayDashboard = {
+                    settingsSubScreen = SettingsSubScreen.RELAY_DASHBOARD
+                },
+                onOpenDiagnostics = {
+                    settingsSubScreen = SettingsSubScreen.DIAGNOSTICS
+                },
                 onUpdateRelayPreference = viewModel::updateRelayPreference,
+                onUpdateResourceSettings = viewModel::updateResourceSettings,
                 onRefreshTableCounts = viewModel::refreshTableCounts,
                 onDeleteLocalAccount = viewModel::deleteLocalAccount,
                 onCopiedFeedback = viewModel::notifyStatus,

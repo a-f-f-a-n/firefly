@@ -4,35 +4,77 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.firefly.mesh.FireflyApplication
+import com.firefly.mesh.data.DiagnosticsRepository
 import com.firefly.mesh.data.IdentityRepository
 import com.firefly.mesh.data.MessagingRepository
 import com.firefly.mesh.data.db.ContactEntity
 import com.firefly.mesh.data.db.ConversationEntity
 import com.firefly.mesh.data.db.MessageEntity
+import com.firefly.mesh.data.db.NetworkEventEntity
 import com.firefly.mesh.data.db.PeerEntity
 import com.firefly.mesh.data.db.ProfileEntity
+import com.firefly.mesh.data.db.RelayQueueEntity
 import com.firefly.mesh.mesh.BlePeerSnapshot
 import com.firefly.mesh.mesh.MeshEngineController
 import com.firefly.mesh.mesh.MeshForegroundService
 import com.firefly.mesh.mesh.MeshRuntimeState
 import com.firefly.mesh.mesh.MessageDetailsUi
+import com.firefly.mesh.mesh.NetworkTopologyBuilder
+import com.firefly.mesh.nativebridge.NativeNodeStats
 import com.firefly.mesh.qr.ContactQrCodec
+import com.firefly.mesh.settings.BatteryMonitor
+import com.firefly.mesh.settings.BatteryStatus
+import com.firefly.mesh.settings.EffectiveResourcePolicy
+import com.firefly.mesh.settings.NetworkGraphSnapshot
+import com.firefly.mesh.settings.RelayDashboardSnapshot
+import com.firefly.mesh.settings.ResourceSettings
+import com.firefly.mesh.settings.SettingsRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+private data class RelayStorageInputs(
+    val usedBytes: Long,
+    val queueItems: List<RelayQueueEntity>,
+    val pendingOutgoingCount: Int,
+    val maxStorageMb: Int
+)
+
+private data class LocalTopologyInputs(
+    val profile: ProfileEntity?,
+    val effectivePolicy: EffectiveResourcePolicy,
+    val contacts: List<ContactEntity>
+)
+
+private data class PeerTopologyInputs(
+    val livePeers: List<BlePeerSnapshot>,
+    val savedPeers: List<PeerEntity>
+)
+
+private data class MetricsTopologyInputs(
+    val relayQueue: List<RelayQueueEntity>,
+    val pendingOutgoingCount: Int,
+    val stats: NativeNodeStats,
+    val averageHopCount: Double,
+    val recentEvents: List<NetworkEventEntity>
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as FireflyApplication
     private val repository: IdentityRepository = app.identityRepository
     private val messagingRepository: MessagingRepository = app.messagingRepository
     private val meshEngineController: MeshEngineController = app.meshEngineController
+    private val settingsRepository: SettingsRepository = app.settingsRepository
+    private val batteryMonitor: BatteryMonitor = app.batteryMonitor
+    private val diagnosticsRepository: DiagnosticsRepository = app.diagnosticsRepository
 
     private val _profile = MutableStateFlow<ProfileEntity?>(null)
     val profile: StateFlow<ProfileEntity?> = _profile.asStateFlow()
@@ -78,6 +120,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val meshState: StateFlow<MeshRuntimeState> = meshEngineController.runtimeState
 
+    val resourceSettings: StateFlow<ResourceSettings> = settingsRepository.settingsFlow
+
+    val batteryStatus: StateFlow<BatteryStatus> = batteryMonitor.batteryStatus
+
+    val effectivePolicy: StateFlow<EffectiveResourcePolicy> = meshEngineController.effectivePolicy
+
+    val nodeStats: StateFlow<NativeNodeStats> = meshEngineController.nodeStats
+
     private val _selectedMessageDetails = MutableStateFlow<MessageDetailsUi?>(null)
     val selectedMessageDetails: StateFlow<MessageDetailsUi?> = _selectedMessageDetails.asStateFlow()
 
@@ -92,6 +142,147 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    val networkEvents: StateFlow<List<NetworkEventEntity>> = diagnosticsRepository.recentEventsFlow
+        .catch { throwable ->
+            _errorMessage.value = formatThrowable(throwable, "Failed to load diagnostic events.")
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    private val relayQueue: StateFlow<List<RelayQueueEntity>> = diagnosticsRepository.relayQueueFlow
+        .catch { emit(emptyList()) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    private val totalRelayBytes: StateFlow<Long> = diagnosticsRepository.totalRelayBytesFlow
+        .catch { emit(0L) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = 0L
+        )
+
+    private val pendingOutgoingCount: StateFlow<Int> = diagnosticsRepository.pendingOutgoingCountFlow
+        .catch { emit(0) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = 0
+        )
+
+    private val averageHopCount: StateFlow<Double> = diagnosticsRepository.averageHopCountFlow
+        .catch { emit(0.0) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = 0.0
+        )
+
+    private val relayStorageInputs = combine(
+        totalRelayBytes,
+        relayQueue,
+        pendingOutgoingCount,
+        resourceSettings
+    ) { usedBytes, queueItems, pendingCount, settings ->
+        RelayStorageInputs(
+            usedBytes = usedBytes,
+            queueItems = queueItems,
+            pendingOutgoingCount = pendingCount,
+            maxStorageMb = settings.maxRelayStorageMb
+        )
+    }
+
+    val relayDashboard: StateFlow<RelayDashboardSnapshot> = combine(
+        relayStorageInputs,
+        nodeStats,
+        batteryStatus,
+        effectivePolicy
+    ) { storage, stats, battery, policy ->
+        RelayDashboardSnapshot(
+            relayStorageUsedBytes = storage.usedBytes,
+            relayStorageMaxBytes = storage.maxStorageMb.toLong() * 1024L * 1024L,
+            relayQueueItems = storage.queueItems,
+            pendingOutgoingCount = storage.pendingOutgoingCount,
+            stats = stats,
+            batteryStatus = battery,
+            effectivePolicy = policy
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = RelayDashboardSnapshot()
+    )
+
+    private val localTopologyInputs = combine(
+        _profile,
+        effectivePolicy,
+        _contacts
+    ) { profile, policy, contacts ->
+        LocalTopologyInputs(
+            profile = profile,
+            effectivePolicy = policy,
+            contacts = contacts
+        )
+    }
+
+    private val peerTopologyInputs = combine(
+        nearbyPeers,
+        _savedPeers
+    ) { livePeers, savedPeers ->
+        PeerTopologyInputs(
+            livePeers = livePeers,
+            savedPeers = savedPeers
+        )
+    }
+
+    private val metricsTopologyInputs = combine(
+        relayQueue,
+        pendingOutgoingCount,
+        nodeStats,
+        averageHopCount,
+        networkEvents
+    ) { queue, pendingCount, stats, avgHop, events ->
+        MetricsTopologyInputs(
+            relayQueue = queue,
+            pendingOutgoingCount = pendingCount,
+            stats = stats,
+            averageHopCount = avgHop,
+            recentEvents = events
+        )
+    }
+
+    val topologySnapshot: StateFlow<NetworkGraphSnapshot> = combine(
+        localTopologyInputs,
+        peerTopologyInputs,
+        metricsTopologyInputs
+    ) { local, peers, metrics ->
+        val currentProfile = local.profile
+        NetworkTopologyBuilder.build(
+            localDeviceId = currentProfile?.deviceId ?: "local",
+            localName = currentProfile?.username?.takeIf { it.isNotBlank() } ?: "You",
+            localRelayEnabled = local.effectivePolicy.relayEnabled,
+            livePeers = peers.livePeers,
+            savedPeers = peers.savedPeers,
+            contacts = local.contacts,
+            relayQueue = metrics.relayQueue,
+            pendingOutgoingCount = metrics.pendingOutgoingCount,
+            stats = metrics.stats,
+            averageHopCount = metrics.averageHopCount,
+            recentEvents = metrics.recentEvents
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = NetworkGraphSnapshot()
+    )
 
     init {
         viewModelScope.launch {
@@ -339,6 +530,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         meshEngineController.disconnectPeer(addressOrId)
     }
 
+    fun updateResourceSettings(transform: (ResourceSettings) -> ResourceSettings) {
+        viewModelScope.launch {
+            try {
+                settingsRepository.update(transform)
+                meshEngineController.refreshResourcePolicy()
+            } catch (throwable: Throwable) {
+                _errorMessage.value = formatThrowable(
+                    throwable,
+                    "Could not update resource settings."
+                )
+            }
+        }
+    }
+
+    fun clearDiagnosticLogs() {
+        viewModelScope.launch {
+            try {
+                diagnosticsRepository.clearNetworkEvents()
+                _statusMessage.value = "Diagnostic logs cleared."
+                _tableCounts.value = repository.getTableCounts()
+            } catch (throwable: Throwable) {
+                _errorMessage.value = formatThrowable(
+                    throwable,
+                    "Could not clear diagnostic logs."
+                )
+            }
+        }
+    }
+
+    fun refreshStats() {
+        viewModelScope.launch {
+            try {
+                meshEngineController.refreshStats()
+            } catch (throwable: Throwable) {
+                _errorMessage.value = formatThrowable(
+                    throwable,
+                    "Could not refresh mesh statistics."
+                )
+            }
+        }
+    }
+
     fun deleteLocalAccount() {
         runGuarded(
             successMessage = null,
@@ -350,6 +583,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             meshEngineController.setActiveConversation(null)
             meshEngineController.stop()
             repository.deleteLocalAccount()
+            settingsRepository.resetDefaults()
             _statusMessage.value = null
             _tableCounts.value = repository.getTableCounts()
         }

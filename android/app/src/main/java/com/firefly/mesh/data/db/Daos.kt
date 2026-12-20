@@ -244,6 +244,9 @@ interface OutgoingQueueDao {
     )
     fun markExpired(nowMs: Long): Int
 
+    @Query("SELECT COUNT(*) FROM outgoing_queue WHERE state IN (0, 1, 2)")
+    fun observePendingCount(): Flow<Int>
+
     @Query("SELECT COUNT(*) FROM outgoing_queue")
     suspend fun count(): Int
 
@@ -276,6 +279,12 @@ interface RelayQueueDao {
 
     @Query("DELETE FROM relay_queue WHERE messageId = :messageId")
     fun deleteByIdSync(messageId: String): Int
+
+    @Query("SELECT * FROM relay_queue ORDER BY receivedAtMs DESC, messageId ASC")
+    fun observeAll(): Flow<List<RelayQueueEntity>>
+
+    @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM relay_queue")
+    fun observeTotalRelayBytes(): Flow<Long>
 
     @Query("SELECT COALESCE(SUM(sizeBytes), 0) FROM relay_queue")
     fun totalRelayBytes(): Long
@@ -382,6 +391,9 @@ interface DeliveryReceiptDao {
     )
     fun listByMessageSync(ackedMessageId: String): List<DeliveryReceiptEntity>
 
+    @Query("SELECT AVG(observedHopCount) FROM delivery_receipts")
+    fun observeAverageHopCount(): Flow<Double?>
+
     @Query("SELECT COUNT(*) FROM delivery_receipts")
     suspend fun count(): Int
 
@@ -393,6 +405,12 @@ interface DeliveryReceiptDao {
 interface NetworkEventDao {
     @Query("SELECT * FROM network_events ORDER BY timestampMs DESC, id DESC")
     fun observeEvents(): Flow<List<NetworkEventEntity>>
+
+    @Query("SELECT * FROM network_events ORDER BY timestampMs DESC, id DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 200): Flow<List<NetworkEventEntity>>
+
+    @Query("DELETE FROM network_events")
+    suspend fun deleteAll(): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(event: NetworkEventEntity): Long
