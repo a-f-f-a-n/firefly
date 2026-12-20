@@ -1,9 +1,0 @@
-/home/antigravity/a-f-f-a-n/firefly/android/app/.cxx/Debug/3n3u5hz4/x86_64/CMakeFiles/firefly_jni.dir
-/home/antigravity/a-f-f-a-n/firefly/android/app/.cxx/Debug/3n3u5hz4/x86_64/CMakeFiles/edit_cache.dir
-/home/antigravity/a-f-f-a-n/firefly/android/app/.cxx/Debug/3n3u5hz4/x86_64/CMakeFiles/rebuild_cache.dir
-/home/antigravity/a-f-f-a-n/firefly/android/app/.cxx/Debug/3n3u5hz4/x86_64/firefly_proto_build/CMakeFiles/firefly_proto.dir
-/home/antigravity/a-f-f-a-n/firefly/android/app/.cxx/Debug/3n3u5hz4/x86_64/firefly_proto_build/CMakeFiles/edit_cache.dir
-/home/antigravity/a-f-f-a-n/firefly/android/app/.cxx/Debug/3n3u5hz4/x86_64/firefly_proto_build/CMakeFiles/rebuild_cache.dir
-/home/antigravity/a-f-f-a-n/firefly/android/app/.cxx/Debug/3n3u5hz4/x86_64/firefly_core_build/CMakeFiles/firefly_core.dir
-/home/antigravity/a-f-f-a-n/firefly/android/app/.cxx/Debug/3n3u5hz4/x86_64/firefly_core_build/CMakeFiles/edit_cache.dir
-/home/antigravity/a-f-f-a-n/firefly/android/app/.cxx/Debug/3n3u5hz4/x86_64/firefly_core_build/CMakeFiles/rebuild_cache.dir
