@@ -22,17 +22,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.GroupAdd
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,7 +57,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.firefly.mesh.data.db.ContactEntity
 import com.firefly.mesh.data.db.ConversationEntity
+import com.firefly.mesh.data.db.GroupEntity
 import com.firefly.mesh.mesh.MeshRuntimeState
+import com.firefly.mesh.ui.theme.FireflyAmber
 import com.firefly.mesh.ui.theme.FireflyVerifiedGreen
 import java.time.Instant
 import java.time.LocalDate
@@ -60,17 +67,28 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private enum class ChatsSection(val label: String) {
+    DIRECT("Direct"),
+    GROUPS("Groups")
+}
+
 @Composable
 fun ChatsScreen(
     conversations: List<ConversationEntity>,
+    groups: List<GroupEntity>,
     contacts: List<ContactEntity>,
     meshState: MeshRuntimeState,
     onOpenConversation: (peerDeviceId: String) -> Unit,
+    onOpenGroup: (groupId: String) -> Unit,
+    onCreateGroup: (name: String, invitedContacts: List<ContactEntity>) -> Unit,
+    onOpenGroupScanner: () -> Unit,
     onStartMesh: () -> Unit,
     onStopMesh: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var selectedSection by rememberSaveable { mutableStateOf(ChatsSection.DIRECT) }
     var showNewChatDialog by rememberSaveable { mutableStateOf(false) }
+    var showCreateGroupDialog by rememberSaveable { mutableStateOf(false) }
 
     val contactsById = remember(contacts) {
         contacts.associateBy { it.deviceId }
@@ -96,19 +114,40 @@ fun ChatsScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground
                 )
-                val countText = if (conversations.size == 1) {
-                    "1 conversation"
-                } else {
-                    "${conversations.size} conversations"
+                val subtitleText = when (selectedSection) {
+                    ChatsSection.DIRECT -> {
+                        val countText = if (conversations.size == 1) {
+                            "1 conversation"
+                        } else {
+                            "${conversations.size} conversations"
+                        }
+                        if (totalUnread > 0) "$countText · $totalUnread unread" else countText
+                    }
+                    ChatsSection.GROUPS -> {
+                        if (groups.size == 1) {
+                            "1 encrypted group"
+                        } else {
+                            "${groups.size} encrypted groups"
+                        }
+                    }
                 }
                 Text(
-                    text = if (totalUnread > 0) "$countText · $totalUnread unread" else countText,
+                    text = subtitleText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+
+            ChatsSectionSelector(
+                selected = selectedSection,
+                unreadDirectCount = totalUnread,
+                groupCount = groups.size,
+                onSelect = { selectedSection = it }
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             MeshStatusBanner(
                 meshState = meshState,
@@ -116,98 +155,224 @@ fun ChatsScreen(
                 onStopMesh = onStopMesh
             )
 
+            if (selectedSection == ChatsSection.GROUPS) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenGroupScanner,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Join QR")
+                    }
+                    Button(
+                        onClick = { showCreateGroupDialog = true },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GroupAdd,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("New Group")
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
 
-            if (conversations.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Card(
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+            when (selectedSection) {
+                ChatsSection.DIRECT -> {
+                    if (conversations.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
+                            Card(
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surface
+                                ),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ChatBubbleOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(28.dp)
-                                )
+                                Column(
+                                    modifier = Modifier.padding(28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChatBubbleOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Text(
+                                        text = "No chats yet",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Start an encrypted conversation with a saved contact. Messages queue locally and travel across Bluetooth LE hops when peers are nearby.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(18.dp))
+                                    Button(
+                                        onClick = { showNewChatDialog = true },
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("New Chat")
+                                    }
+                                }
                             }
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Text(
-                                text = "No chats yet",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Start an encrypted conversation with a saved contact. Messages queue locally and travel across Bluetooth LE hops when peers are nearby.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(18.dp))
-                            Button(
-                                onClick = { showNewChatDialog = true },
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(bottom = 88.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(
+                                items = conversations,
+                                key = { it.conversationId }
+                            ) { conversation ->
+                                val contact = contactsById[conversation.peerDeviceId]
+                                val displayName = contact?.displayName
+                                    ?: conversation.displayName.takeIf { it.isNotBlank() }
+                                    ?: truncateDeviceId(conversation.peerDeviceId)
+                                ConversationRowCard(
+                                    displayName = displayName,
+                                    preview = conversation.lastMessagePreview.ifBlank { "No messages yet" },
+                                    timestampMs = conversation.lastMessageAtMs,
+                                    unreadCount = conversation.unreadCount,
+                                    isVerified = contact?.verified == true,
+                                    onClick = { onOpenConversation(conversation.peerDeviceId) }
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("New Chat")
                             }
                         }
                     }
                 }
-            } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(bottom = 88.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(
-                        items = conversations,
-                        key = { it.conversationId }
-                    ) { conversation ->
-                        val contact = contactsById[conversation.peerDeviceId]
-                        val displayName = contact?.displayName
-                            ?: conversation.displayName.takeIf { it.isNotBlank() }
-                            ?: truncateDeviceId(conversation.peerDeviceId)
-                        ConversationRowCard(
-                            displayName = displayName,
-                            preview = conversation.lastMessagePreview.ifBlank { "No messages yet" },
-                            timestampMs = conversation.lastMessageAtMs,
-                            unreadCount = conversation.unreadCount,
-                            isVerified = contact?.verified == true,
-                            onClick = { onOpenConversation(conversation.peerDeviceId) }
-                        )
+
+                ChatsSection.GROUPS -> {
+                    if (groups.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Card(
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surface
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(56.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Groups,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Text(
+                                        text = "No groups yet",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Create an end-to-end encrypted group with rotating epoch keys, or join an existing group by scanning its invite QR code.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(18.dp))
+                                    Button(
+                                        onClick = { showCreateGroupDialog = true },
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.GroupAdd,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Create Group")
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(bottom = 88.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(
+                                items = groups,
+                                key = { it.groupId }
+                            ) { group ->
+                                GroupRowCard(
+                                    group = group,
+                                    onClick = { onOpenGroup(group.groupId) }
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
         FloatingActionButton(
-            onClick = { showNewChatDialog = true },
+            onClick = {
+                if (selectedSection == ChatsSection.DIRECT) {
+                    showNewChatDialog = true
+                } else {
+                    showCreateGroupDialog = true
+                }
+            },
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
             modifier = Modifier
@@ -216,7 +381,11 @@ fun ChatsScreen(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Add,
-                contentDescription = "New Chat"
+                contentDescription = if (selectedSection == ChatsSection.DIRECT) {
+                    "New Chat"
+                } else {
+                    "Create Group"
+                }
             )
         }
     }
@@ -230,6 +399,101 @@ fun ChatsScreen(
             },
             onDismiss = { showNewChatDialog = false }
         )
+    }
+
+    if (showCreateGroupDialog) {
+        CreateGroupDialog(
+            contacts = nonBlockedContacts,
+            onCreateGroup = { name, invited ->
+                showCreateGroupDialog = false
+                onCreateGroup(name, invited)
+            },
+            onDismiss = { showCreateGroupDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun ChatsSectionSelector(
+    selected: ChatsSection,
+    unreadDirectCount: Int,
+    groupCount: Int,
+    onSelect: (ChatsSection) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            ChatsSection.entries.forEach { section ->
+                val isSelected = selected == section
+                val badgeValue = when (section) {
+                    ChatsSection.DIRECT -> unreadDirectCount
+                    ChatsSection.GROUPS -> groupCount
+                }
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelect(section) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = section.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                        if (badgeValue > 0) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (section == ChatsSection.DIRECT) {
+                                    MaterialTheme.colorScheme.primary
+                                } else if (isSelected) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                }
+                            ) {
+                                Text(
+                                    text = if (badgeValue > 99) "99+" else badgeValue.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (section == ChatsSection.DIRECT) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -454,6 +718,105 @@ private fun ConversationRowCard(
 }
 
 @Composable
+private fun GroupRowCard(
+    group: GroupEntity,
+    onClick: () -> Unit
+) {
+    val displayTimeMs = group.lastMessageAtMs.takeIf { it > 0L } ?: group.createdAtMs
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Groups,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = group.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+
+                        Spacer(modifier = Modifier.width(6.dp))
+
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "Epoch ${group.epoch}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = FireflyAmber,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    val timeLabel = formatShortTimestamp(displayTimeMs)
+                    if (timeLabel.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = timeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Text(
+                    text = group.lastMessagePreview.ifBlank { "Group created · encrypted" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun NewChatDialog(
     contacts: List<ContactEntity>,
     onSelectContact: (ContactEntity) -> Unit,
@@ -545,6 +908,141 @@ private fun NewChatDialog(
             }
         },
         confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun CreateGroupDialog(
+    contacts: List<ContactEntity>,
+    onCreateGroup: (name: String, invitedContacts: List<ContactEntity>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var groupName by rememberSaveable { mutableStateOf("") }
+    var selectedIds by remember { mutableStateOf(emptySet<String>()) }
+    val trimmedName = groupName.trim()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create Group") },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                OutlinedTextField(
+                    value = groupName,
+                    onValueChange = { if (it.length <= 64) groupName = it },
+                    label = { Text("Group name") },
+                    placeholder = { Text("e.g., Trail Crew") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Text(
+                    text = "Invite contacts (${selectedIds.size} selected)",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (contacts.isEmpty()) {
+                    Text(
+                        text = "No contacts saved yet. You can still create the group and share its invite QR code later.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 240.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(
+                            items = contacts,
+                            key = { it.deviceId }
+                        ) { contact ->
+                            val isChecked = contact.deviceId in selectedIds
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        selectedIds = if (isChecked) {
+                                            selectedIds - contact.deviceId
+                                        } else {
+                                            selectedIds + contact.deviceId
+                                        }
+                                    },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            selectedIds = if (checked) {
+                                                selectedIds + contact.deviceId
+                                            } else {
+                                                selectedIds - contact.deviceId
+                                            }
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = contact.displayName,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = truncateDeviceId(contact.deviceId),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (contact.verified) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Icon(
+                                            imageVector = Icons.Rounded.VerifiedUser,
+                                            contentDescription = "Verified",
+                                            tint = FireflyVerifiedGreen,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val invited = contacts.filter { it.deviceId in selectedIds }
+                    onCreateGroup(trimmedName, invited)
+                },
+                enabled = trimmedName.isNotEmpty()
+            ) {
+                Text("Create")
+            }
+        },
+        dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancel")
             }

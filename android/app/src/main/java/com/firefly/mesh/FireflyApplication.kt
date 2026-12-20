@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import com.firefly.mesh.ble.BleTransportManager
 import com.firefly.mesh.data.DiagnosticsRepository
+import com.firefly.mesh.data.GroupRepository
 import com.firefly.mesh.data.IdentityRepository
 import com.firefly.mesh.data.MessagingRepository
 import com.firefly.mesh.data.db.FireflyDatabase
@@ -13,6 +14,8 @@ import com.firefly.mesh.nativebridge.FireflyNative
 import com.firefly.mesh.security.AndroidKeystoreKeyWrapper
 import com.firefly.mesh.settings.BatteryMonitor
 import com.firefly.mesh.settings.SettingsRepository
+import com.firefly.mesh.transfer.FileTransferManager
+import com.firefly.mesh.wifidirect.WifiDirectManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,6 +49,26 @@ class FireflyApplication : Application() {
             db = database,
             keyWrapper = keyWrapper,
             coreBridge = FireflyNative
+        )
+    }
+
+    val groupRepository: GroupRepository by lazy {
+        GroupRepository(
+            db = database,
+            keyWrapper = keyWrapper
+        )
+    }
+
+    val wifiDirectManager: WifiDirectManager by lazy {
+        WifiDirectManager(this)
+    }
+
+    val fileTransferManager: FileTransferManager by lazy {
+        FileTransferManager(
+            context = this,
+            db = database,
+            settingsRepository = settingsRepository,
+            scope = applicationScope
         )
     }
 

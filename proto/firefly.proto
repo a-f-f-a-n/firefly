@@ -68,9 +68,47 @@ message PeerBeacon {
   repeated RouteHint known_routes = 9;
 }
 
+enum GroupEventType {
+  GROUP_EVENT_TEXT = 0;
+  GROUP_EVENT_MEMBER_JOIN = 1;
+  GROUP_EVENT_MEMBER_LEAVE = 2;
+  GROUP_EVENT_KEY_ROTATE = 3;
+}
+
+message GroupMessagePayload {
+  string group_id = 1;
+  uint32 epoch = 2;
+  uint64 sender_seq = 3;
+  uint64 lamport_clock = 4;
+  GroupEventType event_type = 5;
+  string body = 6;
+  string target_member_id = 7;
+  int64 client_sent_at_ms = 8;
+}
+
+message GroupEnvelope {
+  uint32 protocol_version = 1;
+  string group_id = 2;
+  string message_id = 3;
+  string sender_id = 4;
+  uint32 epoch = 5;
+  uint64 lamport_clock = 6;
+  int64 created_at_ms = 7;
+  int64 expires_at_ms = 8;
+  bytes nonce = 9;
+  bytes ciphertext = 10;
+  bytes signature = 11;
+}
+
+message GroupSyncRequest {
+  string group_id = 1;
+  map<string, uint64> vector_clock = 2;
+}
+
 message MeshPacket {
   oneof content {
     MessageEnvelope envelope = 1;
     PeerBeacon beacon = 2;
+    GroupEnvelope group_envelope = 3;
   }
 }

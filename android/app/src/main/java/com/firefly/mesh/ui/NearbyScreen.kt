@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -58,6 +59,9 @@ fun NearbyScreen(
     meshState: MeshRuntimeState,
     nearbyPeers: List<BlePeerSnapshot>,
     savedPeers: List<PeerEntity>,
+    wifiDirectPeerCount: Int,
+    pendingIncomingTransferCount: Int,
+    onOpenFileTransfers: () -> Unit,
     onStartMesh: () -> Unit,
     onStopMesh: () -> Unit,
     onToggleScanning: (Boolean) -> Unit,
@@ -96,6 +100,14 @@ fun NearbyScreen(
             onStartMesh = onStartMesh,
             onStopMesh = onStopMesh,
             onToggleScanning = onToggleScanning
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        WifiDirectTransfersCard(
+            wifiDirectPeerCount = wifiDirectPeerCount,
+            pendingIncomingTransferCount = pendingIncomingTransferCount,
+            onOpenTransfers = onOpenFileTransfers
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -358,6 +370,84 @@ private fun MeshRadioControlCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WifiDirectTransfersCard(
+    wifiDirectPeerCount: Int,
+    pendingIncomingTransferCount: Int,
+    onOpenTransfers: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SwapHoriz,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Wi-Fi Direct & File Transfers",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val peerWord = if (wifiDirectPeerCount == 1) "peer" else "peers"
+                    Text(
+                        text = "$wifiDirectPeerCount Wi-Fi Direct $peerWord",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (pendingIncomingTransferCount > 0) {
+                        RadioStatusPill(
+                            label = "$pendingIncomingTransferCount pending",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Button(
+                onClick = onOpenTransfers,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Text("Open Transfers")
             }
         }
     }

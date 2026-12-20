@@ -11,7 +11,7 @@ An offline, decentralized, delay-tolerant mesh messaging application that enable
 | **Phase 3** | BLE discovery/GATT transport, foreground service, direct & multi-hop messaging UI (Chats, Conversation, Nearby, Message Details), and physical test playbook | Complete |
 | **Phase 4** | Resource management, battery-saving mode, low-battery auto-suspension, live network map, relay dashboard, settings, and diagnostics | Complete |
 | **Phase 5** | Advanced routing strategies (Gossip, Shortest-Path, Spray and Wait, Adaptive), comparative benchmarks, JNI/Android selector | Complete |
-| **Phase 6** | Offline group communication and Wi-Fi Direct chunked file transfers | Planned |
+| **Phase 6** | Offline group communication (E2E group encryption, causal ordering, sync, key rotation) and Wi-Fi Direct chunked file transfers (approval, resume, SHA-256) | Complete |
 | **Phase 7** | Large-scale network simulator (up to 1,000 virtual nodes) reusing the exact same C++20 core | Planned |
 
 ## Architecture Summary

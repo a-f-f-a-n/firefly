@@ -1,14 +1,20 @@
 package com.firefly.mesh.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.firefly.mesh.FireflyApplication
 import com.firefly.mesh.data.DiagnosticsRepository
+import com.firefly.mesh.data.GroupRepository
 import com.firefly.mesh.data.IdentityRepository
 import com.firefly.mesh.data.MessagingRepository
 import com.firefly.mesh.data.db.ContactEntity
 import com.firefly.mesh.data.db.ConversationEntity
+import com.firefly.mesh.data.db.FileTransferEntity
+import com.firefly.mesh.data.db.GroupEntity
+import com.firefly.mesh.data.db.GroupMemberEntity
+import com.firefly.mesh.data.db.GroupMessageEntity
 import com.firefly.mesh.data.db.MessageEntity
 import com.firefly.mesh.data.db.NetworkEventEntity
 import com.firefly.mesh.data.db.PeerEntity
@@ -29,6 +35,10 @@ import com.firefly.mesh.settings.NetworkGraphSnapshot
 import com.firefly.mesh.settings.RelayDashboardSnapshot
 import com.firefly.mesh.settings.ResourceSettings
 import com.firefly.mesh.settings.SettingsRepository
+import com.firefly.mesh.transfer.FileTransferManager
+import com.firefly.mesh.transfer.WifiDirectConnectionUi
+import com.firefly.mesh.transfer.WifiDirectPeerUi
+import com.firefly.mesh.wifidirect.WifiDirectManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -71,6 +81,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as FireflyApplication
     private val repository: IdentityRepository = app.identityRepository
     private val messagingRepository: MessagingRepository = app.messagingRepository
+    private val groupRepository: GroupRepository = app.groupRepository
+    private val wifiDirectManager: WifiDirectManager = app.wifiDirectManager
+    private val fileTransferManager: FileTransferManager = app.fileTransferManager
     private val meshEngineController: MeshEngineController = app.meshEngineController
     private val settingsRepository: SettingsRepository = app.settingsRepository
     private val batteryMonitor: BatteryMonitor = app.batteryMonitor
@@ -106,6 +119,79 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         emit(emptyList())
                     }
             }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    private val _activeGroupId = MutableStateFlow<String?>(null)
+    val activeGroupId: StateFlow<String?> = _activeGroupId.asStateFlow()
+
+    val groups: StateFlow<List<GroupEntity>> = groupRepository.groupsFlow
+        .catch { throwable ->
+            _errorMessage.value = formatThrowable(throwable, "Failed to load groups.")
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeGroupMembers: StateFlow<List<GroupMemberEntity>> = _activeGroupId
+        .flatMapLatest { groupId ->
+            if (groupId == null) {
+                flowOf(emptyList())
+            } else {
+                groupRepository.observeMembers(groupId)
+                    .catch { throwable ->
+                        _errorMessage.value = formatThrowable(
+                            throwable,
+                            "Failed to load group members."
+                        )
+                        emit(emptyList())
+                    }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeGroupMessages: StateFlow<List<GroupMessageEntity>> = _activeGroupId
+        .flatMapLatest { groupId ->
+            if (groupId == null) {
+                flowOf(emptyList())
+            } else {
+                groupRepository.observeMessages(groupId)
+                    .catch { throwable ->
+                        _errorMessage.value = formatThrowable(
+                            throwable,
+                            "Failed to load group messages."
+                        )
+                        emit(emptyList())
+                    }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    val wifiDirectPeers: StateFlow<List<WifiDirectPeerUi>> = wifiDirectManager.peersFlow
+
+    val wifiDirectConnection: StateFlow<WifiDirectConnectionUi> = wifiDirectManager.connectionFlow
+
+    val fileTransfers: StateFlow<List<FileTransferEntity>> = fileTransferManager.transfersFlow
+        .catch { throwable ->
+            _errorMessage.value = formatThrowable(throwable, "Failed to load file transfers.")
+            emit(emptyList())
         }
         .stateIn(
             scope = viewModelScope,
@@ -386,6 +472,121 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun handleScannedQr(qrText: String) {
+        if (qrText.trim().startsWith("firefly://group/")) {
+            joinGroupFromQr(qrText)
+        } else {
+            addContactFromQr(qrText)
+        }
+    }
+
+    fun createGroup(name: String, invitedContacts: List<ContactEntity>) {
+        runGuarded(
+            successMessage = null,
+            fallbackError = "Could not create group."
+        ) {
+            val group = groupRepository.createGroup(name, invitedContacts)
+            _activeConversationId.value = null
+            _selectedMessageDetails.value = null
+            meshEngineController.setActiveConversation(null)
+            _activeGroupId.value = group.groupId
+            _statusMessage.value = "Created group ${group.name}."
+            _tableCounts.value = repository.getTableCounts()
+        }
+    }
+
+    fun joinGroupFromQr(qrText: String) {
+        runGuarded(
+            successMessage = null,
+            fallbackError = "Could not join group from QR code."
+        ) {
+            val result = groupRepository.joinGroupFromQr(qrText)
+            result.fold(
+                onSuccess = { group ->
+                    _activeConversationId.value = null
+                    _selectedMessageDetails.value = null
+                    meshEngineController.setActiveConversation(null)
+                    _activeGroupId.value = group.groupId
+                    _statusMessage.value = "Joined ${group.name}."
+                    _tableCounts.value = repository.getTableCounts()
+                },
+                onFailure = { throwable ->
+                    _errorMessage.value = formatThrowable(
+                        throwable,
+                        "Invalid Firefly group QR code."
+                    )
+                }
+            )
+        }
+    }
+
+    fun openGroup(groupId: String) {
+        _activeConversationId.value = null
+        _selectedMessageDetails.value = null
+        meshEngineController.setActiveConversation(null)
+        _activeGroupId.value = groupId
+    }
+
+    fun closeGroup() {
+        _activeGroupId.value = null
+    }
+
+    fun sendGroupMessage(groupId: String, body: String) {
+        viewModelScope.launch {
+            try {
+                val result = groupRepository.sendGroupMessage(groupId, body)
+                result.onFailure { throwable ->
+                    _errorMessage.value = formatThrowable(
+                        throwable,
+                        "Could not send group message."
+                    )
+                }
+            } catch (throwable: Throwable) {
+                _errorMessage.value = formatThrowable(
+                    throwable,
+                    "Could not send group message."
+                )
+            }
+        }
+    }
+
+    fun inviteContactToGroup(groupId: String, contact: ContactEntity) {
+        runGuarded(
+            successMessage = "Invited ${contact.displayName}.",
+            fallbackError = "Could not invite contact to group."
+        ) {
+            groupRepository.inviteMember(groupId, contact)
+            _tableCounts.value = repository.getTableCounts()
+        }
+    }
+
+    fun removeMemberAndRotateKey(groupId: String, deviceId: String) {
+        runGuarded(
+            successMessage = "Member removed and group key rotated.",
+            fallbackError = "Could not remove member and rotate key."
+        ) {
+            groupRepository.removeMemberAndRotateKey(groupId, deviceId)
+            _tableCounts.value = repository.getTableCounts()
+        }
+    }
+
+    fun leaveGroup(groupId: String) {
+        runGuarded(
+            successMessage = "Left group.",
+            fallbackError = "Could not leave group."
+        ) {
+            groupRepository.leaveGroup(groupId)
+            if (_activeGroupId.value == groupId) {
+                _activeGroupId.value = null
+            }
+            _tableCounts.value = repository.getTableCounts()
+        }
+    }
+
+    suspend fun buildGroupQrUri(groupId: String): Result<String> {
+        return groupRepository.buildGroupInviteQr(groupId)
+    }
+
     fun setContactVerified(deviceId: String, verified: Boolean) {
         runGuarded(
             successMessage = if (verified) "Contact marked verified." else "Contact marked unverified.",
@@ -417,6 +618,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openConversation(peerDeviceId: String) {
+        _activeGroupId.value = null
         _activeConversationId.value = peerDeviceId
         _selectedMessageDetails.value = null
         meshEngineController.setActiveConversation(peerDeviceId)
@@ -530,6 +732,105 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         meshEngineController.disconnectPeer(addressOrId)
     }
 
+    fun startFileTransferServices() {
+        wifiDirectManager.start()
+        fileTransferManager.startServer()
+    }
+
+    fun startWifiDirectDiscovery() {
+        wifiDirectManager.start()
+        fileTransferManager.startServer()
+        wifiDirectManager.discoverPeers()
+    }
+
+    fun connectWifiDirectPeer(deviceAddress: String) {
+        wifiDirectManager.start()
+        fileTransferManager.startServer()
+        wifiDirectManager.connect(deviceAddress)
+    }
+
+    fun disconnectWifiDirect() {
+        wifiDirectManager.disconnect()
+    }
+
+    fun sendFileToPeer(
+        uri: Uri,
+        hostAddress: String,
+        peerDeviceId: String,
+        peerName: String
+    ) {
+        val cleanHost = hostAddress.trim()
+        if (cleanHost.isEmpty()) {
+            _errorMessage.value = "Enter a valid peer IP address before sending a file."
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val result = fileTransferManager.sendFileUri(
+                    peerDeviceId = peerDeviceId,
+                    peerName = peerName,
+                    hostAddress = cleanHost,
+                    uri = uri
+                )
+                result.fold(
+                    onSuccess = { transfer ->
+                        _statusMessage.value = "Sent ${transfer.fileName} (SHA-256 verified)."
+                    },
+                    onFailure = { throwable ->
+                        _errorMessage.value = formatThrowable(
+                            throwable,
+                            "File transfer failed."
+                        )
+                    }
+                )
+            } catch (throwable: Throwable) {
+                _errorMessage.value = formatThrowable(throwable, "File transfer failed.")
+            }
+        }
+    }
+
+    fun approveFileTransfer(transferId: String) {
+        fileTransferManager.approveIncoming(transferId)
+        _statusMessage.value = "Incoming file transfer accepted."
+    }
+
+    fun declineFileTransfer(transferId: String) {
+        fileTransferManager.declineIncoming(transferId)
+        _statusMessage.value = "Incoming file transfer declined."
+    }
+
+    fun resumeFileTransfer(
+        transferId: String,
+        hostAddress: String = wifiDirectConnection.value.groupOwnerAddress.orEmpty()
+    ) {
+        val cleanHost = hostAddress.trim()
+        if (cleanHost.isEmpty()) {
+            _errorMessage.value = "Connect to the Wi-Fi Direct peer or enter its IP address to resume."
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val result = fileTransferManager.resumeOutgoing(transferId, cleanHost)
+                result.fold(
+                    onSuccess = {
+                        _statusMessage.value = "Transfer resumed and verified."
+                    },
+                    onFailure = { throwable ->
+                        _errorMessage.value = formatThrowable(
+                            throwable,
+                            "Could not resume file transfer."
+                        )
+                    }
+                )
+            } catch (throwable: Throwable) {
+                _errorMessage.value = formatThrowable(
+                    throwable,
+                    "Could not resume file transfer."
+                )
+            }
+        }
+    }
+
     fun updateResourceSettings(transform: (ResourceSettings) -> ResourceSettings) {
         viewModelScope.launch {
             try {
@@ -578,6 +879,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             fallbackError = "Could not delete local account."
         ) {
             MeshForegroundService.stop(getApplication())
+            wifiDirectManager.stop()
+            fileTransferManager.stopServer()
+            _activeGroupId.value = null
             _activeConversationId.value = null
             _selectedMessageDetails.value = null
             meshEngineController.setActiveConversation(null)

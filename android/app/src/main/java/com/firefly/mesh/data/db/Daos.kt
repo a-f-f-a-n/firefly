@@ -430,3 +430,133 @@ interface NetworkEventDao {
     @Query("SELECT COUNT(*) FROM network_events")
     fun countSync(): Int
 }
+
+@Dao
+interface GroupDao {
+    @Query("SELECT * FROM groups ORDER BY lastMessageAtMs DESC, createdAtMs DESC, groupId ASC")
+    fun observeGroups(): Flow<List<GroupEntity>>
+
+    @Query("SELECT * FROM groups WHERE groupId = :groupId LIMIT 1")
+    suspend fun getGroup(groupId: String): GroupEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(group: GroupEntity)
+
+    @Query(
+        "UPDATE groups SET lastMessagePreview = :preview, lastMessageAtMs = :timestampMs " +
+            "WHERE groupId = :groupId"
+    )
+    suspend fun updateSummary(groupId: String, preview: String, timestampMs: Long): Int
+
+    @Query(
+        "UPDATE groups SET epoch = :epoch, wrappedKeyCiphertext = :wrappedKeyCiphertext, " +
+            "wrappedKeyIv = :wrappedKeyIv WHERE groupId = :groupId"
+    )
+    suspend fun updateEpochKey(
+        groupId: String,
+        epoch: Int,
+        wrappedKeyCiphertext: ByteArray,
+        wrappedKeyIv: ByteArray
+    ): Int
+
+    @Query("DELETE FROM groups WHERE groupId = :groupId")
+    suspend fun deleteById(groupId: String): Int
+}
+
+@Dao
+interface GroupMemberDao {
+    @Query(
+        "SELECT * FROM group_members WHERE groupId = :groupId " +
+            "ORDER BY displayName COLLATE NOCASE ASC, deviceId ASC"
+    )
+    fun observeMembers(groupId: String): Flow<List<GroupMemberEntity>>
+
+    @Query("SELECT * FROM group_members WHERE groupId = :groupId AND deviceId = :deviceId LIMIT 1")
+    suspend fun getMember(groupId: String, deviceId: String): GroupMemberEntity?
+
+    @Query("SELECT * FROM group_members WHERE groupId = :groupId")
+    suspend fun listMembers(groupId: String): List<GroupMemberEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(member: GroupMemberEntity)
+
+    @Query(
+        "UPDATE group_members SET lastSeenSeq = MAX(lastSeenSeq, :seq) " +
+            "WHERE groupId = :groupId AND deviceId = :deviceId"
+    )
+    suspend fun advanceLastSeenSeq(groupId: String, deviceId: String, seq: Long): Int
+
+    @Query("DELETE FROM group_members WHERE groupId = :groupId AND deviceId = :deviceId")
+    suspend fun deleteMember(groupId: String, deviceId: String): Int
+
+    @Query("DELETE FROM group_members WHERE groupId = :groupId")
+    suspend fun deleteByGroup(groupId: String): Int
+}
+
+@Dao
+interface GroupMessageDao {
+    @Query(
+        "SELECT * FROM group_messages WHERE groupId = :groupId " +
+            "ORDER BY lamportClock ASC, createdAtMs ASC, senderId ASC, messageId ASC"
+    )
+    fun observeMessages(groupId: String): Flow<List<GroupMessageEntity>>
+
+    @Query("SELECT * FROM group_messages WHERE messageId = :messageId LIMIT 1")
+    suspend fun getById(messageId: String): GroupMessageEntity?
+
+    @Query("SELECT COALESCE(MAX(lamportClock), 0) FROM group_messages WHERE groupId = :groupId")
+    suspend fun maxLamportClock(groupId: String): Long
+
+    @Query(
+        "SELECT COALESCE(MAX(senderSeq), 0) FROM group_messages " +
+            "WHERE groupId = :groupId AND senderId = :senderId"
+    )
+    suspend fun maxSenderSeq(groupId: String, senderId: String): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(message: GroupMessageEntity): Long
+
+    @Query("DELETE FROM group_messages WHERE groupId = :groupId")
+    suspend fun deleteByGroup(groupId: String): Int
+}
+
+@Dao
+interface FileTransferDao {
+    @Query("SELECT * FROM file_transfers ORDER BY updatedAtMs DESC, createdAtMs DESC, transferId ASC")
+    fun observeAll(): Flow<List<FileTransferEntity>>
+
+    @Query("SELECT * FROM file_transfers WHERE transferId = :transferId LIMIT 1")
+    suspend fun getById(transferId: String): FileTransferEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: FileTransferEntity)
+
+    @Query(
+        "UPDATE file_transfers SET state = :state, completedChunks = :completedChunks, " +
+            "errorMessage = :errorMessage, updatedAtMs = :updatedAtMs WHERE transferId = :transferId"
+    )
+    suspend fun updateProgress(
+        transferId: String,
+        state: Int,
+        completedChunks: Int,
+        errorMessage: String,
+        updatedAtMs: Long
+    ): Int
+
+    @Query(
+        "UPDATE file_transfers SET state = :state, completedChunks = :completedChunks, " +
+            "localPath = :localPath, errorMessage = :errorMessage, updatedAtMs = :updatedAtMs " +
+            "WHERE transferId = :transferId"
+    )
+    suspend fun updateCompletion(
+        transferId: String,
+        state: Int,
+        completedChunks: Int,
+        localPath: String,
+        errorMessage: String,
+        updatedAtMs: Long
+    ): Int
+
+    @Query("DELETE FROM file_transfers WHERE transferId = :transferId")
+    suspend fun deleteById(transferId: String): Int
+}

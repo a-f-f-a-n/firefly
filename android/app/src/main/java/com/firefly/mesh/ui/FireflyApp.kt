@@ -43,6 +43,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.firefly.mesh.mesh.PeerConnectionState
+import com.firefly.mesh.transfer.TransferDirection
+import com.firefly.mesh.transfer.TransferState
 
 private enum class FireflyTab(
     val label: String,
@@ -70,8 +72,15 @@ fun FireflyApp(viewModel: MainViewModel) {
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
     val activeMessages by viewModel.activeMessages.collectAsStateWithLifecycle()
+    val groups by viewModel.groups.collectAsStateWithLifecycle()
+    val activeGroupId by viewModel.activeGroupId.collectAsStateWithLifecycle()
+    val activeGroupMembers by viewModel.activeGroupMembers.collectAsStateWithLifecycle()
+    val activeGroupMessages by viewModel.activeGroupMessages.collectAsStateWithLifecycle()
     val nearbyPeers by viewModel.nearbyPeers.collectAsStateWithLifecycle()
     val savedPeers by viewModel.savedPeers.collectAsStateWithLifecycle()
+    val wifiDirectPeers by viewModel.wifiDirectPeers.collectAsStateWithLifecycle()
+    val wifiDirectConnection by viewModel.wifiDirectConnection.collectAsStateWithLifecycle()
+    val fileTransfers by viewModel.fileTransfers.collectAsStateWithLifecycle()
     val meshState by viewModel.meshState.collectAsStateWithLifecycle()
     val resourceSettings by viewModel.resourceSettings.collectAsStateWithLifecycle()
     val effectivePolicy by viewModel.effectivePolicy.collectAsStateWithLifecycle()
@@ -87,12 +96,19 @@ fun FireflyApp(viewModel: MainViewModel) {
     var selectedTab by rememberSaveable { mutableStateOf(FireflyTab.CONTACTS) }
     var settingsSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.NONE) }
     var isScannerOpen by rememberSaveable { mutableStateOf(false) }
+    var isFileTransfersOpen by rememberSaveable { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     var activeSnackbarIsError by remember { mutableStateOf(false) }
 
     val totalUnreadCount = remember(conversations) {
         conversations.sumOf { it.unreadCount.coerceAtLeast(0) }
+    }
+    val pendingIncomingTransferCount = remember(fileTransfers) {
+        fileTransfers.count {
+            TransferDirection.fromCode(it.direction) == TransferDirection.INCOMING &&
+                TransferState.fromCode(it.state) == TransferState.PENDING_APPROVAL
+        }
     }
 
     val meshPermissionLauncher = rememberLauncherForActivityResult(
@@ -124,6 +140,40 @@ fun FireflyApp(viewModel: MainViewModel) {
         }
     }
 
+    val wifiDirectPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = requiredWifiDirectPermissions().all { permission ->
+            results[permission] == true ||
+                ContextCompat.checkSelfPermission(context, permission) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+        if (granted) {
+            viewModel.startWifiDirectDiscovery()
+        } else {
+            viewModel.notifyError("Wi-Fi Direct permissions are required to discover nearby peers.")
+        }
+    }
+
+    val requestWifiDirectDiscovery: () -> Unit = remember(
+        context,
+        wifiDirectPermissionLauncher,
+        viewModel
+    ) {
+        {
+            val permissions = requiredWifiDirectPermissions()
+            val granted = permissions.all { permission ->
+                ContextCompat.checkSelfPermission(context, permission) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
+            if (granted) {
+                viewModel.startWifiDirectDiscovery()
+            } else {
+                wifiDirectPermissionLauncher.launch(permissions)
+            }
+        }
+    }
+
     LaunchedEffect(statusMessage, errorMessage, profile != null) {
         val currentProfileExists = profile != null
         val error = errorMessage
@@ -150,9 +200,11 @@ fun FireflyApp(viewModel: MainViewModel) {
     LaunchedEffect(profile) {
         if (profile == null) {
             isScannerOpen = false
+            isFileTransfersOpen = false
             selectedTab = FireflyTab.CONTACTS
             settingsSubScreen = SettingsSubScreen.NONE
             viewModel.closeConversation()
+            viewModel.closeGroup()
         }
     }
 
@@ -185,11 +237,41 @@ fun FireflyApp(viewModel: MainViewModel) {
         QrScannerScreen(
             onQrDecoded = { qrText ->
                 isScannerOpen = false
-                viewModel.addContactFromQr(qrText)
+                viewModel.handleScannedQr(qrText)
             },
             onBack = { isScannerOpen = false }
         )
         return
+    }
+
+    val currentGroupId = activeGroupId
+    if (currentGroupId != null) {
+        val currentGroup = groups.firstOrNull { it.groupId == currentGroupId }
+        if (currentGroup != null) {
+            key(currentGroupId) {
+                GroupConversationScreen(
+                    group = currentGroup,
+                    localDeviceId = activeProfile.deviceId,
+                    members = activeGroupMembers,
+                    messages = activeGroupMessages,
+                    contacts = contacts,
+                    snackbarHostState = snackbarHostState,
+                    snackbarIsError = activeSnackbarIsError,
+                    onBack = viewModel::closeGroup,
+                    onSendMessage = { body -> viewModel.sendGroupMessage(currentGroupId, body) },
+                    onBuildGroupQrUri = viewModel::buildGroupQrUri,
+                    onInviteContact = { contact ->
+                        viewModel.inviteContactToGroup(currentGroupId, contact)
+                    },
+                    onRemoveMemberAndRotateKey = { deviceId ->
+                        viewModel.removeMemberAndRotateKey(currentGroupId, deviceId)
+                    },
+                    onLeaveGroup = { viewModel.leaveGroup(currentGroupId) },
+                    onCopiedFeedback = viewModel::notifyStatus
+                )
+            }
+            return
+        }
     }
 
     val currentConversationId = activeConversationId
@@ -224,6 +306,30 @@ fun FireflyApp(viewModel: MainViewModel) {
                 onDeleteConversation = { viewModel.deleteConversation(currentConversationId) }
             )
         }
+        return
+    }
+
+    if (isFileTransfersOpen) {
+        FileTransfersScreen(
+            peers = wifiDirectPeers,
+            connection = wifiDirectConnection,
+            transfers = fileTransfers,
+            maxFileTransferMb = resourceSettings.maxFileTransferMb,
+            snackbarHostState = snackbarHostState,
+            snackbarIsError = activeSnackbarIsError,
+            onBack = { isFileTransfersOpen = false },
+            onDiscoverPeers = requestWifiDirectDiscovery,
+            onConnectPeer = viewModel::connectWifiDirectPeer,
+            onDisconnect = viewModel::disconnectWifiDirect,
+            onSendFile = { uri, hostAddress, peerDeviceId, peerName ->
+                viewModel.sendFileToPeer(uri, hostAddress, peerDeviceId, peerName)
+            },
+            onApproveTransfer = viewModel::approveFileTransfer,
+            onDeclineTransfer = viewModel::declineFileTransfer,
+            onResumeTransfer = { transferId, hostAddress ->
+                viewModel.resumeFileTransfer(transferId, hostAddress)
+            }
+        )
         return
     }
 
@@ -328,6 +434,28 @@ fun FireflyApp(viewModel: MainViewModel) {
                                         contentDescription = tab.label
                                     )
                                 }
+                            } else if (tab == FireflyTab.NEARBY && pendingIncomingTransferCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ) {
+                                            Text(
+                                                text = if (pendingIncomingTransferCount > 99) {
+                                                    "99+"
+                                                } else {
+                                                    pendingIncomingTransferCount.toString()
+                                                }
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label
+                                    )
+                                }
                             } else {
                                 Icon(
                                     imageVector = tab.icon,
@@ -348,9 +476,13 @@ fun FireflyApp(viewModel: MainViewModel) {
         when (selectedTab) {
             FireflyTab.CHATS -> ChatsScreen(
                 conversations = conversations,
+                groups = groups,
                 contacts = contacts,
                 meshState = meshState,
                 onOpenConversation = viewModel::openConversation,
+                onOpenGroup = viewModel::openGroup,
+                onCreateGroup = viewModel::createGroup,
+                onOpenGroupScanner = { isScannerOpen = true },
                 onStartMesh = requestStartMesh,
                 onStopMesh = viewModel::stopMesh,
                 modifier = contentModifier
@@ -376,6 +508,12 @@ fun FireflyApp(viewModel: MainViewModel) {
                 meshState = meshState,
                 nearbyPeers = nearbyPeers,
                 savedPeers = savedPeers,
+                wifiDirectPeerCount = wifiDirectPeers.size,
+                pendingIncomingTransferCount = pendingIncomingTransferCount,
+                onOpenFileTransfers = {
+                    viewModel.startFileTransferServices()
+                    isFileTransfersOpen = true
+                },
                 onStartMesh = requestStartMesh,
                 onStopMesh = viewModel::stopMesh,
                 onToggleScanning = viewModel::toggleScanning,
@@ -423,6 +561,14 @@ private fun requiredBlePermissions(): List<String> {
         )
     } else {
         listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+    }
+}
+
+private fun requiredWifiDirectPermissions(): Array<String> {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+    } else {
+        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
     }
 }
 

@@ -44,7 +44,8 @@ data class ResourceSettings(
     val lowBatterySuspendEnabled: Boolean = true,
     val lowBatteryThresholdPercent: Int = 15,
     val sendReadReceipts: Boolean = false,
-    val routingAlgorithm: RoutingAlgorithmOption = RoutingAlgorithmOption.CONTROLLED_FLOODING
+    val routingAlgorithm: RoutingAlgorithmOption = RoutingAlgorithmOption.CONTROLLED_FLOODING,
+    val maxFileTransferMb: Int = 10
 )
 
 data class BatteryStatus(

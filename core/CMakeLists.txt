@@ -30,6 +30,7 @@ add_library(
   src/storage.cpp
   src/routing_strategy.cpp
   src/mesh_node.cpp
+  src/group_engine.cpp
 )
 
 target_include_directories(
@@ -66,6 +67,7 @@ if(FIREFLY_BUILD_TESTS)
     tests/routing_test.cpp
     tests/routing_benchmark_test.cpp
     tests/mesh_scenarios_test.cpp
+    tests/group_engine_test.cpp
   )
 
   target_include_directories(

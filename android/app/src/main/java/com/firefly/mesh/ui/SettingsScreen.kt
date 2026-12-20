@@ -111,6 +111,9 @@ fun SettingsScreen(
     var maxHopDraft by remember(resourceSettings.maxHopCount) {
         mutableFloatStateOf(resourceSettings.maxHopCount.toFloat())
     }
+    var maxFileTransferDraft by remember(resourceSettings.maxFileTransferMb) {
+        mutableFloatStateOf(resourceSettings.maxFileTransferMb.toFloat())
+    }
 
     LaunchedEffect(Unit) {
         onRefreshTableCounts()
@@ -299,6 +302,24 @@ fun SettingsScreen(
                         val rounded = storageLimitDraft.roundToInt().coerceIn(5, 200)
                         onUpdateResourceSettings {
                             it.copy(maxRelayStorageMb = rounded)
+                        }
+                    }
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                SliderSettingRow(
+                    label = "Max file transfer size",
+                    valueLabel = "${maxFileTransferDraft.roundToInt()} MB",
+                    value = maxFileTransferDraft,
+                    valueRange = 1f..50f,
+                    steps = 48,
+                    enabled = !isBusy,
+                    onValueChange = { maxFileTransferDraft = it },
+                    onValueChangeFinished = {
+                        val mb = maxFileTransferDraft.roundToInt().coerceIn(1, 50)
+                        onUpdateResourceSettings {
+                            it.copy(maxFileTransferMb = mb)
                         }
                     }
                 )

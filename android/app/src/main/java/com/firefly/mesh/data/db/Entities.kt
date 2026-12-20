@@ -259,3 +259,96 @@ data class NetworkEventEntity(
     val peerId: String,
     val messageId: String
 )
+
+@Entity(tableName = "groups")
+data class GroupEntity(
+    @PrimaryKey val groupId: String,
+    val name: String,
+    val creatorDeviceId: String,
+    val epoch: Int,
+    val wrappedKeyCiphertext: ByteArray,
+    val wrappedKeyIv: ByteArray,
+    val lastMessagePreview: String,
+    val lastMessageAtMs: Long,
+    val createdAtMs: Long
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is GroupEntity) return false
+        return groupId == other.groupId &&
+            name == other.name &&
+            creatorDeviceId == other.creatorDeviceId &&
+            epoch == other.epoch &&
+            wrappedKeyCiphertext.contentEquals(other.wrappedKeyCiphertext) &&
+            wrappedKeyIv.contentEquals(other.wrappedKeyIv) &&
+            lastMessagePreview == other.lastMessagePreview &&
+            lastMessageAtMs == other.lastMessageAtMs &&
+            createdAtMs == other.createdAtMs
+    }
+
+    override fun hashCode(): Int {
+        var result = groupId.hashCode()
+        result = 31 * result + name.hashCode()
+        result = 31 * result + creatorDeviceId.hashCode()
+        result = 31 * result + epoch
+        result = 31 * result + wrappedKeyCiphertext.contentHashCode()
+        result = 31 * result + wrappedKeyIv.contentHashCode()
+        result = 31 * result + lastMessagePreview.hashCode()
+        result = 31 * result + lastMessageAtMs.hashCode()
+        result = 31 * result + createdAtMs.hashCode()
+        return result
+    }
+}
+
+@Entity(
+    tableName = "group_members",
+    primaryKeys = ["groupId", "deviceId"]
+)
+data class GroupMemberEntity(
+    val groupId: String,
+    val deviceId: String,
+    val displayName: String,
+    val joinedAtMs: Long,
+    val lastSeenSeq: Long
+)
+
+@Entity(
+    tableName = "group_messages",
+    indices = [Index(value = ["groupId", "lamportClock", "createdAtMs"])]
+)
+data class GroupMessageEntity(
+    @PrimaryKey val messageId: String,
+    val groupId: String,
+    val senderId: String,
+    val senderName: String,
+    val epoch: Int,
+    val senderSeq: Long,
+    val lamportClock: Long,
+    val body: String,
+    val eventType: Int,
+    val createdAtMs: Long,
+    val receivedAtMs: Long
+)
+
+@Entity(
+    tableName = "file_transfers",
+    indices = [Index(value = ["state", "updatedAtMs"])]
+)
+data class FileTransferEntity(
+    @PrimaryKey val transferId: String,
+    val peerDeviceId: String,
+    val peerDisplayName: String,
+    val fileName: String,
+    val mimeType: String,
+    val fileSizeBytes: Long,
+    val sha256Hex: String,
+    val direction: Int,
+    val state: Int,
+    val chunkSizeBytes: Int,
+    val totalChunks: Int,
+    val completedChunks: Int,
+    val localPath: String,
+    val errorMessage: String,
+    val createdAtMs: Long,
+    val updatedAtMs: Long
+)

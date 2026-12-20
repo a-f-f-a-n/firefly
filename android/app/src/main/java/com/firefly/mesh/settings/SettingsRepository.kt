@@ -26,6 +26,7 @@ class SettingsRepository(context: Context) {
                 .putInt(KEY_LOW_BATTERY_THRESHOLD_PERCENT, next.lowBatteryThresholdPercent)
                 .putBoolean(KEY_SEND_READ_RECEIPTS, next.sendReadReceipts)
                 .putInt(KEY_ROUTING_ALGORITHM, next.routingAlgorithm.ordinalValue)
+                .putInt(KEY_MAX_FILE_TRANSFER_MB, next.maxFileTransferMb)
                 .apply()
             _settingsFlow.value = next
             next
@@ -93,6 +94,10 @@ class SettingsRepository(context: Context) {
                 ),
                 routingAlgorithm = RoutingAlgorithmOption.fromOrdinalValue(
                     prefs.getInt(KEY_ROUTING_ALGORITHM, defaults.routingAlgorithm.ordinalValue)
+                ),
+                maxFileTransferMb = prefs.getInt(
+                    KEY_MAX_FILE_TRANSFER_MB,
+                    defaults.maxFileTransferMb
                 )
             )
         )
@@ -104,7 +109,8 @@ class SettingsRepository(context: Context) {
             maxMessageTtlHours = settings.maxMessageTtlHours.coerceIn(1, 72),
             maxHopCount = settings.maxHopCount.coerceIn(1, 16),
             discoveryIntervalSec = settings.discoveryIntervalSec.coerceIn(5, 120),
-            lowBatteryThresholdPercent = settings.lowBatteryThresholdPercent.coerceIn(5, 30)
+            lowBatteryThresholdPercent = settings.lowBatteryThresholdPercent.coerceIn(5, 30),
+            maxFileTransferMb = settings.maxFileTransferMb.coerceIn(1, 50)
         )
     }
 
@@ -123,5 +129,6 @@ class SettingsRepository(context: Context) {
         private const val KEY_LOW_BATTERY_THRESHOLD_PERCENT = "low_battery_threshold_percent"
         private const val KEY_SEND_READ_RECEIPTS = "send_read_receipts"
         private const val KEY_ROUTING_ALGORITHM = "routing_algorithm"
+        private const val KEY_MAX_FILE_TRANSFER_MB = "max_file_transfer_mb"
     }
 }
