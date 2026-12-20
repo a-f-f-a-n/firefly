@@ -1,26 +1,21 @@
 package com.firefly.mesh.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Contacts
-import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Radar
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,17 +30,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.firefly.mesh.mesh.PeerConnectionState
 
 private enum class FireflyTab(
     val label: String,
@@ -59,9 +55,17 @@ private enum class FireflyTab(
 
 @Composable
 fun FireflyApp(viewModel: MainViewModel) {
+    val context = LocalContext.current
     val profile by viewModel.profile.collectAsStateWithLifecycle()
     val isProfileLoaded by viewModel.isProfileLoaded.collectAsStateWithLifecycle()
     val contacts by viewModel.contacts.collectAsStateWithLifecycle()
+    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
+    val activeMessages by viewModel.activeMessages.collectAsStateWithLifecycle()
+    val nearbyPeers by viewModel.nearbyPeers.collectAsStateWithLifecycle()
+    val savedPeers by viewModel.savedPeers.collectAsStateWithLifecycle()
+    val meshState by viewModel.meshState.collectAsStateWithLifecycle()
+    val selectedMessageDetails by viewModel.selectedMessageDetails.collectAsStateWithLifecycle()
     val tableCounts by viewModel.tableCounts.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
@@ -72,6 +76,39 @@ fun FireflyApp(viewModel: MainViewModel) {
 
     val snackbarHostState = remember { SnackbarHostState() }
     var activeSnackbarIsError by remember { mutableStateOf(false) }
+
+    val totalUnreadCount = remember(conversations) {
+        conversations.sumOf { it.unreadCount.coerceAtLeast(0) }
+    }
+
+    val meshPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val bleGranted = requiredBlePermissions().all { permission ->
+            results[permission] == true ||
+                ContextCompat.checkSelfPermission(context, permission) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+        if (bleGranted) {
+            viewModel.startMesh()
+        } else {
+            viewModel.notifyError("Bluetooth permissions are required to run the Firefly mesh.")
+        }
+    }
+
+    val requestStartMesh: () -> Unit = remember(context, meshPermissionLauncher, viewModel) {
+        {
+            val bleGranted = requiredBlePermissions().all { permission ->
+                ContextCompat.checkSelfPermission(context, permission) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
+            if (bleGranted) {
+                viewModel.startMesh()
+            } else {
+                meshPermissionLauncher.launch(requiredMeshPermissions())
+            }
+        }
+    }
 
     LaunchedEffect(statusMessage, errorMessage, profile != null) {
         val currentProfileExists = profile != null
@@ -100,6 +137,7 @@ fun FireflyApp(viewModel: MainViewModel) {
         if (profile == null) {
             isScannerOpen = false
             selectedTab = FireflyTab.CONTACTS
+            viewModel.closeConversation()
         }
     }
 
@@ -136,6 +174,41 @@ fun FireflyApp(viewModel: MainViewModel) {
             },
             onBack = { isScannerOpen = false }
         )
+        return
+    }
+
+    val currentConversationId = activeConversationId
+    if (currentConversationId != null) {
+        val peerContact = contacts.firstOrNull { it.deviceId == currentConversationId }
+        val peerConversation = conversations.firstOrNull { it.conversationId == currentConversationId }
+        val peerDisplayName = peerContact?.displayName
+            ?: peerConversation?.displayName?.takeIf { it.isNotBlank() }
+            ?: truncateDeviceId(currentConversationId)
+        val isPeerOnline = nearbyPeers.any {
+            it.deviceId == currentConversationId &&
+                it.connectionState == PeerConnectionState.CONNECTED
+        } || savedPeers.any {
+            it.deviceId == currentConversationId && it.connected
+        }
+
+        key(currentConversationId) {
+            ConversationScreen(
+                peerDisplayName = peerDisplayName,
+                isVerified = peerContact?.verified == true,
+                isBlocked = peerContact?.blocked == true,
+                isOnline = isPeerOnline,
+                messages = activeMessages,
+                selectedMessageDetails = selectedMessageDetails,
+                snackbarHostState = snackbarHostState,
+                snackbarIsError = activeSnackbarIsError,
+                onBack = viewModel::closeConversation,
+                onSendMessage = { text -> viewModel.sendMessage(currentConversationId, text) },
+                onInspectMessage = viewModel::inspectMessage,
+                onClearMessageDetails = viewModel::clearMessageDetails,
+                onDeleteMessage = viewModel::deleteMessage,
+                onDeleteConversation = { viewModel.deleteConversation(currentConversationId) }
+            )
+        }
         return
     }
 
@@ -185,10 +258,34 @@ fun FireflyApp(viewModel: MainViewModel) {
                         selected = selectedTab == tab,
                         onClick = { selectedTab = tab },
                         icon = {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label
-                            )
+                            if (tab == FireflyTab.CHATS && totalUnreadCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ) {
+                                            Text(
+                                                text = if (totalUnreadCount > 99) {
+                                                    "99+"
+                                                } else {
+                                                    totalUnreadCount.toString()
+                                                }
+                                            )
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label
+                                )
+                            }
                         },
                         label = { Text(tab.label) }
                     )
@@ -206,6 +303,10 @@ fun FireflyApp(viewModel: MainViewModel) {
                 contacts = contacts,
                 myQrUri = myQrUri,
                 onOpenScanner = { isScannerOpen = true },
+                onMessageContact = { contact ->
+                    selectedTab = FireflyTab.CHATS
+                    viewModel.openConversation(contact.deviceId)
+                },
                 onSetVerified = viewModel::setContactVerified,
                 onSetBlocked = viewModel::setContactBlocked,
                 onRemoveContact = viewModel::removeContact,
@@ -213,19 +314,25 @@ fun FireflyApp(viewModel: MainViewModel) {
                 modifier = contentModifier
             )
 
-            FireflyTab.CHATS -> PhasePlaceholderScreen(
-                icon = Icons.Rounded.Forum,
-                title = "Chats",
-                badge = "Coming in Phase 3",
-                description = "Encrypted peer-to-peer and multi-hop BLE messaging will appear here once the Bluetooth LE transport layer is connected.",
+            FireflyTab.CHATS -> ChatsScreen(
+                conversations = conversations,
+                contacts = contacts,
+                meshState = meshState,
+                onOpenConversation = viewModel::openConversation,
+                onStartMesh = requestStartMesh,
+                onStopMesh = viewModel::stopMesh,
                 modifier = contentModifier
             )
 
-            FireflyTab.NEARBY -> PhasePlaceholderScreen(
-                icon = Icons.Rounded.BluetoothSearching,
-                title = "Nearby",
-                badge = "Coming in Phase 3",
-                description = "Nearby Firefly peer discovery, signal strength, and relay hop visibility over Bluetooth LE will appear here.",
+            FireflyTab.NEARBY -> NearbyScreen(
+                meshState = meshState,
+                nearbyPeers = nearbyPeers,
+                savedPeers = savedPeers,
+                onStartMesh = requestStartMesh,
+                onStopMesh = viewModel::stopMesh,
+                onToggleScanning = viewModel::toggleScanning,
+                onConnectPeer = viewModel::connectPeer,
+                onDisconnectPeer = viewModel::disconnectPeer,
                 modifier = contentModifier
             )
 
@@ -243,72 +350,23 @@ fun FireflyApp(viewModel: MainViewModel) {
     }
 }
 
-@Composable
-private fun PhasePlaceholderScreen(
-    icon: ImageVector,
-    title: String,
-    badge: String,
-    description: String,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 16.dp)
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onBackground
+private fun requiredBlePermissions(): List<String> {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        listOf(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_ADVERTISE,
+            Manifest.permission.BLUETOOTH_CONNECT
         )
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            contentAlignment = Alignment.Center
-        ) {
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(28.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(60.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Text(
-                        text = badge,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        }
+    } else {
+        listOf(Manifest.permission.ACCESS_FINE_LOCATION)
     }
+}
+
+private fun requiredMeshPermissions(): Array<String> {
+    return buildList {
+        addAll(requiredBlePermissions())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }.toTypedArray()
 }

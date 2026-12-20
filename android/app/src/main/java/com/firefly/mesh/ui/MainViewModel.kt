@@ -5,18 +5,34 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.firefly.mesh.FireflyApplication
 import com.firefly.mesh.data.IdentityRepository
+import com.firefly.mesh.data.MessagingRepository
 import com.firefly.mesh.data.db.ContactEntity
+import com.firefly.mesh.data.db.ConversationEntity
+import com.firefly.mesh.data.db.MessageEntity
+import com.firefly.mesh.data.db.PeerEntity
 import com.firefly.mesh.data.db.ProfileEntity
+import com.firefly.mesh.mesh.BlePeerSnapshot
+import com.firefly.mesh.mesh.MeshEngineController
+import com.firefly.mesh.mesh.MeshForegroundService
+import com.firefly.mesh.mesh.MeshRuntimeState
+import com.firefly.mesh.mesh.MessageDetailsUi
 import com.firefly.mesh.qr.ContactQrCodec
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
-    private val repository: IdentityRepository =
-        (application as FireflyApplication).identityRepository
+    private val app = application as FireflyApplication
+    private val repository: IdentityRepository = app.identityRepository
+    private val messagingRepository: MessagingRepository = app.messagingRepository
+    private val meshEngineController: MeshEngineController = app.meshEngineController
 
     private val _profile = MutableStateFlow<ProfileEntity?>(null)
     val profile: StateFlow<ProfileEntity?> = _profile.asStateFlow()
@@ -26,6 +42,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _contacts = MutableStateFlow<List<ContactEntity>>(emptyList())
     val contacts: StateFlow<List<ContactEntity>> = _contacts.asStateFlow()
+
+    private val _conversations = MutableStateFlow<List<ConversationEntity>>(emptyList())
+    val conversations: StateFlow<List<ConversationEntity>> = _conversations.asStateFlow()
+
+    private val _activeConversationId = MutableStateFlow<String?>(null)
+    val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeMessages: StateFlow<List<MessageEntity>> = _activeConversationId
+        .flatMapLatest { conversationId ->
+            if (conversationId == null) {
+                flowOf(emptyList())
+            } else {
+                messagingRepository.observeMessages(conversationId)
+                    .catch { throwable ->
+                        _errorMessage.value = formatThrowable(
+                            throwable,
+                            "Failed to load messages."
+                        )
+                        emit(emptyList())
+                    }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
+
+    val nearbyPeers: StateFlow<List<BlePeerSnapshot>> = meshEngineController.discoveredPeers
+
+    private val _savedPeers = MutableStateFlow<List<PeerEntity>>(emptyList())
+    val savedPeers: StateFlow<List<PeerEntity>> = _savedPeers.asStateFlow()
+
+    val meshState: StateFlow<MeshRuntimeState> = meshEngineController.runtimeState
+
+    private val _selectedMessageDetails = MutableStateFlow<MessageDetailsUi?>(null)
+    val selectedMessageDetails: StateFlow<MessageDetailsUi?> = _selectedMessageDetails.asStateFlow()
 
     private val _tableCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val tableCounts: StateFlow<Map<String, Int>> = _tableCounts.asStateFlow()
@@ -61,6 +115,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _contacts.value = loadedContacts
                 }
         }
+
+        viewModelScope.launch {
+            messagingRepository.conversationsFlow
+                .catch { throwable ->
+                    _errorMessage.value = formatThrowable(throwable, "Failed to load conversations.")
+                }
+                .collect { loadedConversations ->
+                    _conversations.value = loadedConversations
+                }
+        }
+
+        viewModelScope.launch {
+            messagingRepository.peersFlow
+                .catch { throwable ->
+                    _errorMessage.value = formatThrowable(throwable, "Failed to load peers.")
+                }
+                .collect { loadedPeers ->
+                    _savedPeers.value = loadedPeers
+                }
+        }
     }
 
     fun createIdentity(username: String, relayEnabled: Boolean, discoverable: Boolean) {
@@ -91,6 +165,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 relayEnabled = relayEnabled,
                 discoverable = discoverable
             )
+            meshEngineController.syncRelayPreferences(
+                relayEnabled = relayEnabled,
+                discoverable = discoverable
+            )
             _tableCounts.value = repository.getTableCounts()
         }
     }
@@ -103,6 +181,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = repository.addContactFromQr(qrText)
             result.fold(
                 onSuccess = { contact ->
+                    meshEngineController.syncContactAdded(contact)
                     _statusMessage.value = "Added ${contact.displayName}."
                     _tableCounts.value = repository.getTableCounts()
                 },
@@ -131,6 +210,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             fallbackError = "Could not update blocked status."
         ) {
             repository.setContactBlocked(deviceId, blocked)
+            meshEngineController.syncContactBlocked(deviceId, blocked)
         }
     }
 
@@ -140,8 +220,123 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             fallbackError = "Could not remove contact."
         ) {
             repository.removeContact(deviceId)
+            meshEngineController.syncContactRemoved(deviceId)
             _tableCounts.value = repository.getTableCounts()
         }
+    }
+
+    fun openConversation(peerDeviceId: String) {
+        _activeConversationId.value = peerDeviceId
+        _selectedMessageDetails.value = null
+        meshEngineController.setActiveConversation(peerDeviceId)
+        viewModelScope.launch {
+            runCatching {
+                messagingRepository.markConversationRead(peerDeviceId)
+            }.onFailure { throwable ->
+                _errorMessage.value = formatThrowable(
+                    throwable,
+                    "Could not mark conversation read."
+                )
+            }
+        }
+    }
+
+    fun closeConversation() {
+        _activeConversationId.value = null
+        _selectedMessageDetails.value = null
+        meshEngineController.setActiveConversation(null)
+    }
+
+    fun sendMessage(peerDeviceId: String, text: String) {
+        viewModelScope.launch {
+            try {
+                val result = messagingRepository.sendMessage(peerDeviceId, text)
+                result.onFailure { throwable ->
+                    _errorMessage.value = formatThrowable(throwable, "Could not send message.")
+                }
+            } catch (error: UnsatisfiedLinkError) {
+                _errorMessage.value =
+                    "Native Firefly crypto library failed to load: ${error.localizedMessage ?: "missing libfirefly_native.so"}"
+            } catch (throwable: Throwable) {
+                _errorMessage.value = formatThrowable(throwable, "Could not send message.")
+            }
+        }
+    }
+
+    fun deleteMessage(messageId: String) {
+        viewModelScope.launch {
+            try {
+                messagingRepository.deleteMessage(messageId)
+                if (_selectedMessageDetails.value?.message?.messageId == messageId) {
+                    _selectedMessageDetails.value = null
+                }
+                _statusMessage.value = "Message deleted."
+                runCatching { _tableCounts.value = repository.getTableCounts() }
+            } catch (throwable: Throwable) {
+                _errorMessage.value = formatThrowable(throwable, "Could not delete message.")
+            }
+        }
+    }
+
+    fun deleteConversation(conversationId: String) {
+        viewModelScope.launch {
+            try {
+                messagingRepository.deleteConversation(conversationId)
+                if (_activeConversationId.value == conversationId) {
+                    closeConversation()
+                }
+                _statusMessage.value = "Conversation deleted."
+                runCatching { _tableCounts.value = repository.getTableCounts() }
+            } catch (throwable: Throwable) {
+                _errorMessage.value = formatThrowable(throwable, "Could not delete conversation.")
+            }
+        }
+    }
+
+    fun inspectMessage(messageId: String) {
+        viewModelScope.launch {
+            try {
+                val details = messagingRepository.getMessageDetails(messageId)
+                _selectedMessageDetails.value = details
+                if (details == null) {
+                    _errorMessage.value = "Message details are no longer available."
+                }
+            } catch (throwable: Throwable) {
+                _errorMessage.value = formatThrowable(throwable, "Could not load message details.")
+            }
+        }
+    }
+
+    fun clearMessageDetails() {
+        _selectedMessageDetails.value = null
+    }
+
+    fun startMesh() {
+        runCatching {
+            MeshForegroundService.start(getApplication())
+        }.onFailure { throwable ->
+            _errorMessage.value = formatThrowable(throwable, "Could not start mesh service.")
+        }
+    }
+
+    fun stopMesh() {
+        runCatching {
+            MeshForegroundService.stop(getApplication())
+        }.onFailure { throwable ->
+            _errorMessage.value = formatThrowable(throwable, "Could not stop mesh service.")
+        }
+    }
+
+    fun toggleScanning(enabled: Boolean) {
+        meshEngineController.setScanning(enabled)
+    }
+
+    fun connectPeer(addressOrId: String) {
+        meshEngineController.connectPeer(addressOrId)
+    }
+
+    fun disconnectPeer(addressOrId: String) {
+        meshEngineController.disconnectPeer(addressOrId)
     }
 
     fun deleteLocalAccount() {
@@ -149,6 +344,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             successMessage = null,
             fallbackError = "Could not delete local account."
         ) {
+            MeshForegroundService.stop(getApplication())
+            _activeConversationId.value = null
+            _selectedMessageDetails.value = null
+            meshEngineController.setActiveConversation(null)
+            meshEngineController.stop()
             repository.deleteLocalAccount()
             _statusMessage.value = null
             _tableCounts.value = repository.getTableCounts()

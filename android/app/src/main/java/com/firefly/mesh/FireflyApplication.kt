@@ -2,8 +2,12 @@ package com.firefly.mesh
 
 import android.app.Application
 import android.util.Log
+import com.firefly.mesh.ble.BleTransportManager
 import com.firefly.mesh.data.IdentityRepository
+import com.firefly.mesh.data.MessagingRepository
 import com.firefly.mesh.data.db.FireflyDatabase
+import com.firefly.mesh.mesh.MeshEngineController
+import com.firefly.mesh.mesh.NativeMeshNodeEngine
 import com.firefly.mesh.nativebridge.FireflyNative
 import com.firefly.mesh.security.AndroidKeystoreKeyWrapper
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +31,29 @@ class FireflyApplication : Application() {
             db = database,
             keyWrapper = keyWrapper,
             coreBridge = FireflyNative
+        )
+    }
+
+    val bleTransportManager: BleTransportManager by lazy {
+        BleTransportManager(this)
+    }
+
+    val meshEngineController: MeshEngineController by lazy {
+        MeshEngineController(
+            context = this,
+            db = database,
+            identityRepository = identityRepository,
+            transport = bleTransportManager,
+            engine = NativeMeshNodeEngine,
+            scope = applicationScope,
+            onTick = { bleTransportManager.processDueReconnects() }
+        )
+    }
+
+    val messagingRepository: MessagingRepository by lazy {
+        MessagingRepository(
+            db = database,
+            meshController = meshEngineController
         )
     }
 

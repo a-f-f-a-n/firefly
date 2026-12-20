@@ -8,7 +8,7 @@ An offline, decentralized, delay-tolerant mesh messaging application that enable
 |---|---|---|
 | **Phase 1** | Repository foundation, Protobuf wire protocol (`proto/`), portable C++20 routing & crypto core (`core/`), documentation, GoogleTest suite (all 13 core testing scenarios), and CI | Complete |
 | **Phase 2** | Android foundation: Kotlin/Compose scaffold, JNI/NDK bridge, Room/SQLite persistence (all 10 tables), Android Keystore, offline identity & QR verification | Complete |
-| **Phase 3** | BLE discovery/GATT transport, direct & multi-hop messaging UI (Chats, Conversation, Nearby, Message Details) | Planned |
+| **Phase 3** | BLE discovery/GATT transport, foreground service, direct & multi-hop messaging UI (Chats, Conversation, Nearby, Message Details), and physical test playbook | Complete |
 | **Phase 4** | Resource management, battery-saving mode, live network map, relay dashboard, and diagnostics | Planned |
 | **Phase 5** | Advanced routing strategies (Gossip, Shortest-Path, Spray and Wait, Adaptive) and comparative benchmarks | Planned |
 | **Phase 6** | Offline group communication and Wi-Fi Direct chunked file transfers | Planned |
@@ -28,6 +28,7 @@ An offline, decentralized, delay-tolerant mesh messaging application that enable
   - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
   - [`docs/PROTOCOL.md`](docs/PROTOCOL.md)
   - [`docs/SECURITY_PRIVACY.md`](docs/SECURITY_PRIVACY.md)
+  - [`docs/PHYSICAL_TEST_PLAYBOOK.md`](docs/PHYSICAL_TEST_PLAYBOOK.md)
 
 ## Dependencies
 

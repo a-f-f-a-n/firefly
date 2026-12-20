@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PeopleOutline
@@ -75,6 +76,7 @@ fun ContactsScreen(
     contacts: List<ContactEntity>,
     myQrUri: String,
     onOpenScanner: () -> Unit,
+    onMessageContact: (ContactEntity) -> Unit,
     onSetVerified: (deviceId: String, verified: Boolean) -> Unit,
     onSetBlocked: (deviceId: String, blocked: Boolean) -> Unit,
     onRemoveContact: (deviceId: String) -> Unit,
@@ -245,6 +247,10 @@ fun ContactsScreen(
         ContactDetailDialog(
             contact = selectedContact,
             onDismiss = { selectedContactId = null },
+            onMessage = {
+                selectedContactId = null
+                onMessageContact(selectedContact)
+            },
             onSetVerified = { verified ->
                 onSetVerified(selectedContact.deviceId, verified)
             },
@@ -519,6 +525,7 @@ private fun MyQrDialog(
 private fun ContactDetailDialog(
     contact: ContactEntity,
     onDismiss: () -> Unit,
+    onMessage: () -> Unit,
     onSetVerified: (Boolean) -> Unit,
     onSetBlocked: (Boolean) -> Unit,
     onRemove: () -> Unit
@@ -576,6 +583,21 @@ private fun ContactDetailDialog(
                                 .padding(12.dp)
                         )
                     }
+                }
+
+                Button(
+                    onClick = onMessage,
+                    enabled = !contact.blocked,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChatBubbleOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Message")
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

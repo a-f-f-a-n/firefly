@@ -111,6 +111,31 @@ interface ConversationDao {
     @Query("DELETE FROM conversations WHERE conversationId = :conversationId")
     suspend fun deleteById(conversationId: String): Int
 
+    @Query("UPDATE conversations SET unreadCount = 0 WHERE conversationId = :conversationId")
+    suspend fun clearUnread(conversationId: String): Int
+
+    @Query(
+        "UPDATE conversations SET lastMessagePreview = :preview, lastMessageAtMs = :timestampMs, " +
+            "unreadCount = unreadCount + :unreadDelta WHERE conversationId = :conversationId"
+    )
+    suspend fun updateSummary(
+        conversationId: String,
+        preview: String,
+        timestampMs: Long,
+        unreadDelta: Int
+    ): Int
+
+    @Query(
+        "UPDATE conversations SET lastMessagePreview = :preview, lastMessageAtMs = :timestampMs, " +
+            "unreadCount = unreadCount + :unreadDelta WHERE conversationId = :conversationId"
+    )
+    fun updateSummarySync(
+        conversationId: String,
+        preview: String,
+        timestampMs: Long,
+        unreadDelta: Int
+    ): Int
+
     @Query("SELECT COUNT(*) FROM conversations")
     suspend fun count(): Int
 
@@ -158,6 +183,24 @@ interface MessageDao {
 
     @Query("UPDATE messages SET state = :state WHERE messageId = :messageId")
     fun updateStateSync(messageId: String, state: Int): Int
+
+    @Query("DELETE FROM messages WHERE messageId = :messageId")
+    suspend fun deleteById(messageId: String): Int
+
+    @Query("DELETE FROM messages WHERE conversationId = :conversationId")
+    suspend fun deleteByConversation(conversationId: String): Int
+
+    @Query(
+        "SELECT * FROM messages WHERE conversationId = :conversationId " +
+            "AND isOutgoing = 0 AND state < 4 ORDER BY createdAtMs ASC"
+    )
+    suspend fun listUnreadIncoming(conversationId: String): List<MessageEntity>
+
+    @Query(
+        "SELECT * FROM messages WHERE conversationId = :conversationId " +
+            "ORDER BY createdAtMs DESC, sequenceNumber DESC LIMIT 1"
+    )
+    suspend fun getLatestInConversation(conversationId: String): MessageEntity?
 
     @Query("SELECT COUNT(*) FROM messages")
     suspend fun count(): Int
@@ -332,6 +375,12 @@ interface DeliveryReceiptDao {
             "ORDER BY receivedAtMs ASC, id ASC"
     )
     suspend fun listByMessage(ackedMessageId: String): List<DeliveryReceiptEntity>
+
+    @Query(
+        "SELECT * FROM delivery_receipts WHERE ackedMessageId = :ackedMessageId " +
+            "ORDER BY receivedAtMs ASC, id ASC"
+    )
+    fun listByMessageSync(ackedMessageId: String): List<DeliveryReceiptEntity>
 
     @Query("SELECT COUNT(*) FROM delivery_receipts")
     suspend fun count(): Int
