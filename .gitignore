@@ -30,3 +30,5 @@ android/.cxx/
 *.aab
 *.keystore
 *.jks
+android/.deps-cache/
+android/app/src/main/cpp/third_party/

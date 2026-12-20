@@ -1,0 +1,3 @@
+/home/antigravity/a-f-f-a-n/firefly/android/app/src/main/cpp/CMakeLists.txt
+/home/antigravity/a-f-f-a-n/firefly/core/CMakeLists.txt
+/home/antigravity/a-f-f-a-n/firefly/proto/CMakeLists.txt

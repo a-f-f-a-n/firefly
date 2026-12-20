@@ -1,0 +1,113 @@
+{
+	"configurations" : 
+	[
+		{
+			"directories" : 
+			[
+				{
+					"build" : ".",
+					"childIndexes" : 
+					[
+						1,
+						2
+					],
+					"jsonFile" : "directory-.-Debug-f5ebdc15457944623624.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.6.0"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						1
+					]
+				},
+				{
+					"build" : "firefly_proto_build",
+					"jsonFile" : "directory-firefly_proto_build-Debug-fe96b1de45a4f201e87a.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.6.0"
+					},
+					"parentIndex" : 0,
+					"projectIndex" : 0,
+					"source" : "/home/antigravity/a-f-f-a-n/firefly/proto",
+					"targetIndexes" : 
+					[
+						2
+					]
+				},
+				{
+					"build" : "firefly_core_build",
+					"jsonFile" : "directory-firefly_core_build-Debug-340887f583f85acb6c83.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.6.0"
+					},
+					"parentIndex" : 0,
+					"projectIndex" : 0,
+					"source" : "/home/antigravity/a-f-f-a-n/firefly/core",
+					"targetIndexes" : 
+					[
+						0
+					]
+				}
+			],
+			"name" : "Debug",
+			"projects" : 
+			[
+				{
+					"directoryIndexes" : 
+					[
+						0,
+						1,
+						2
+					],
+					"name" : "firefly_jni",
+					"targetIndexes" : 
+					[
+						0,
+						1,
+						2
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 2,
+					"id" : "firefly_core::@0d1a7f3f977a8bb26f55",
+					"jsonFile" : "target-firefly_core-Debug-527d47801c8e399d4a63.json",
+					"name" : "firefly_core",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "firefly_jni::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-firefly_jni-Debug-bae8e983f40d9dea0343.json",
+					"name" : "firefly_jni",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 1,
+					"id" : "firefly_proto::@a9fb6a4b4fdd88d84e08",
+					"jsonFile" : "target-firefly_proto-Debug-9605e275ce0ccc713a89.json",
+					"name" : "firefly_proto",
+					"projectIndex" : 0
+				}
+			]
+		}
+	],
+	"kind" : "codemodel",
+	"paths" : 
+	{
+		"build" : "/home/antigravity/a-f-f-a-n/firefly/android/app/.cxx/Debug/3n3u5hz4/arm64-v8a",
+		"source" : "/home/antigravity/a-f-f-a-n/firefly/android/app/src/main/cpp"
+	},
+	"version" : 
+	{
+		"major" : 2,
+		"minor" : 3
+	}
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#0D1117</color>
+    <color name="firefly_amber">#FFB300</color>
+    <color name="firefly_amber_light">#FFE082</color>
+    <color name="firefly_amber_dark">#FF8F00</color>
+    <color name="firefly_bg">#0D1117</color>
+    <color name="firefly_surface">#161B22</color>
+</resources>

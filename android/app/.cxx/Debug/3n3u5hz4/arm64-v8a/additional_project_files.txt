@@ -1,0 +1,2 @@
+/home/antigravity/a-f-f-a-n/firefly/android/app/.cxx/Debug/3n3u5hz4/arm64-v8a/firefly_proto_build/firefly.pb.h
+/home/antigravity/a-f-f-a-n/firefly/android/app/.cxx/Debug/3n3u5hz4/arm64-v8a/firefly_proto_build/firefly.pb.cc.rule

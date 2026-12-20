@@ -7,7 +7,7 @@ An offline, decentralized, delay-tolerant mesh messaging application that enable
 | Phase | Scope | Status |
 |---|---|---|
 | **Phase 1** | Repository foundation, Protobuf wire protocol (`proto/`), portable C++20 routing & crypto core (`core/`), documentation, GoogleTest suite (all 13 core testing scenarios), and CI | Complete |
-| **Phase 2** | Android foundation: Kotlin/Compose scaffold, JNI/NDK bridge, Room/SQLite persistence (all 10 tables), Android Keystore, offline identity & QR verification | Planned |
+| **Phase 2** | Android foundation: Kotlin/Compose scaffold, JNI/NDK bridge, Room/SQLite persistence (all 10 tables), Android Keystore, offline identity & QR verification | Complete |
 | **Phase 3** | BLE discovery/GATT transport, direct & multi-hop messaging UI (Chats, Conversation, Nearby, Message Details) | Planned |
 | **Phase 4** | Resource management, battery-saving mode, live network map, relay dashboard, and diagnostics | Planned |
 | **Phase 5** | Advanced routing strategies (Gossip, Shortest-Path, Spray and Wait, Adaptive) and comparative benchmarks | Planned |
@@ -54,4 +54,16 @@ cmake -B build -G Ninja -DFIREFLY_BUILD_TESTS=ON -DFIREFLY_ENABLE_COVERAGE=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
 gcovr --root . --filter 'core/src/.*' --fail-under-line 85 --print-summary
+```
+
+## Android Build & Test (Phase 2+)
+
+Prerequisites: Android SDK Platform 35, Build-Tools 35.0.0, NDK `27.2.12479018`, CMake `3.22.1`, JDK 17, and host `protoc` (`3.21.12`).
+
+```bash
+# Cross-compile libsodium 1.0.20 and protobuf v21.12 for arm64-v8a & x86_64
+bash scripts/build-android-deps.sh
+
+# Build debug APK (with libfirefly_jni.so) and run JVM/Robolectric unit tests
+cd android && ./gradlew assembleDebug testDebugUnitTest
 ```

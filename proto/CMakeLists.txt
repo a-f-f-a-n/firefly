@@ -1,4 +1,10 @@
-find_package(Protobuf REQUIRED)
+if(NOT TARGET protobuf::libprotobuf)
+  find_package(Protobuf REQUIRED)
+endif()
+
+if(NOT Protobuf_PROTOC_EXECUTABLE)
+  find_program(Protobuf_PROTOC_EXECUTABLE protoc REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+endif()
 
 set(PROTO_FILE "${CMAKE_CURRENT_SOURCE_DIR}/firefly.proto")
 set(PROTO_SRC "${CMAKE_CURRENT_BINARY_DIR}/firefly.pb.cc")
