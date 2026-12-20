@@ -64,6 +64,7 @@ if(FIREFLY_BUILD_TESTS)
     tests/framing_test.cpp
     tests/rate_limiter_test.cpp
     tests/routing_test.cpp
+    tests/routing_benchmark_test.cpp
     tests/mesh_scenarios_test.cpp
   )
 

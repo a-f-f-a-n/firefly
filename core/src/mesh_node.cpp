@@ -58,17 +58,43 @@ MeshNode::MeshNode(IdentityKeyPair identity, NodeConfig config, IStorage& storag
       storage_(storage),
       transport_(transport),
       clock_(clock),
-      routing_strategy_(routing_strategy ? std::move(routing_strategy)
-                                         : std::make_unique<ControlledFloodingStrategy>()),
+      routing_strategy_(routing_strategy
+                            ? std::move(routing_strategy)
+                            : CreateRoutingStrategy(config_.routing_algorithm, config_)),
       event_sink_(event_sink),
       rate_limiter_(config_.rate_limit_packets_per_sec, config_.rate_limit_burst) {
   CryptoEngine::EnsureInitialized();
 }
 
 void MeshNode::UpdateConfig(const NodeConfig& config) {
+  const bool routing_changed = config.routing_algorithm != config_.routing_algorithm ||
+                               config.gossip_probability != config_.gossip_probability ||
+                               config.gossip_min_fanout != config_.gossip_min_fanout ||
+                               config.spray_initial_copies != config_.spray_initial_copies ||
+                               config.routing_seed != config_.routing_seed;
   config_ = config;
   rate_limiter_.Configure(config_.rate_limit_packets_per_sec, config_.rate_limit_burst);
+  if (routing_changed) {
+    routing_strategy_ = CreateRoutingStrategy(config_.routing_algorithm, config_);
+    for (const auto& peer : transport_.ConnectedPeers()) {
+      if (peer.connected) {
+        routing_strategy_->OnPeerConnected(peer);
+      }
+    }
+  }
 }
+
+void MeshNode::SetRoutingStrategy(std::unique_ptr<IRoutingStrategy> strategy) {
+  routing_strategy_ =
+      strategy ? std::move(strategy) : CreateRoutingStrategy(config_.routing_algorithm, config_);
+  for (const auto& peer : transport_.ConnectedPeers()) {
+    if (peer.connected) {
+      routing_strategy_->OnPeerConnected(peer);
+    }
+  }
+}
+
+std::string_view MeshNode::RoutingStrategyName() const { return routing_strategy_->Name(); }
 
 void MeshNode::RecoverFromStorage() {
   const int64_t now_ms = clock_.NowMs();
@@ -152,6 +178,8 @@ Result<MessageId> MeshNode::SendTextMessage(const DeviceId& recipient_id, const 
   const int64_t now_ms = clock_.NowMs();
   const int64_t expires_at_ms = now_ms + config_.default_ttl_ms;
   const uint32_t max_hops = std::clamp<uint32_t>(config_.default_max_hops, 1, kHardMaxHops);
+  const uint32_t initial_copies =
+      routing_strategy_->UsesCopyBudget() ? std::max<uint32_t>(1, config_.spray_initial_copies) : 0;
   const MessageId message_id = CryptoEngine::GenerateUuidV4();
   const uint64_t seq = next_sequence_number_++;
 
@@ -172,6 +200,7 @@ Result<MessageId> MeshNode::SendTextMessage(const DeviceId& recipient_id, const 
   header.set_hop_count(0);
   header.set_max_hops(max_hops);
   header.set_payload_type(firefly::wire::v1::PAYLOAD_TYPE_TEXT);
+  header.set_spray_copies(initial_copies);
 
   auto encrypted = CryptoEngine::EncryptAndSign(
       identity_, contact->identity, header,
@@ -199,6 +228,7 @@ Result<MessageId> MeshNode::SendTextMessage(const DeviceId& recipient_id, const 
   record.max_hops = max_hops;
   record.is_receipt = false;
   record.sequence_number = seq;
+  record.remaining_copies = initial_copies;
 
   if (!storage_.UpsertOutgoing(record)) {
     return Result<MessageId>::Err(ErrorCode::StorageError, "Failed to save outgoing message");
@@ -239,6 +269,11 @@ std::vector<uint8_t> MeshNode::CreatePeerBeacon(uint8_t battery_percent) const {
   beacon->set_relay_enabled(config_.relay_enabled);
   beacon->set_timestamp_ms(clock_.NowMs());
   beacon->set_battery_percent(battery_percent);
+  for (const auto& entry : routing_strategy_->ExportRouteHints(64)) {
+    auto* hint = beacon->add_known_routes();
+    hint->set_destination_id(entry.destination_id);
+    hint->set_hop_count(entry.hop_count);
+  }
   return SerializePacket(packet);
 }
 
@@ -364,10 +399,25 @@ void MeshNode::HandlePeerBeacon(const DeviceId& from_peer_id,
     peer.device_id = beacon.device_id();
     peer.connected = true;
   }
+  const int64_t now_ms = clock_.NowMs();
   peer.display_name = beacon.display_name();
   peer.relay_enabled = beacon.relay_enabled();
-  peer.last_seen_ms = clock_.NowMs();
+  peer.last_seen_ms = now_ms;
   storage_.UpsertPeer(peer);
+
+  std::vector<RouteHintEntry> hints;
+  const int route_count = std::min(beacon.known_routes_size(), 64);
+  hints.reserve(static_cast<size_t>(route_count));
+  for (int i = 0; i < route_count; ++i) {
+    const auto& hint = beacon.known_routes(i);
+    if (hint.destination_id() == Id() ||
+        !IsLowerHexOfLength(hint.destination_id(), kDeviceIdHexLength) || hint.hop_count() == 0) {
+      continue;
+    }
+    hints.push_back(RouteHintEntry{hint.destination_id(), hint.hop_count()});
+  }
+  routing_strategy_->OnRouteHintsReceived(beacon.device_id(), hints, now_ms);
+
   if (event_sink_ != nullptr) {
     event_sink_->OnPeerUpdated(peer);
   }
@@ -463,6 +513,8 @@ void MeshNode::HandleEnvelope(const DeviceId& from_peer_id,
   }
 
   RecordSeen(envelope.message_id(), envelope.expires_at_ms(), now_ms);
+  routing_strategy_->OnPacketObserved(from_peer_id, envelope.sender_id(), envelope.hop_count(),
+                                      now_ms);
 
   if (envelope.recipient_id() == Id()) {
     HandleIncomingForSelf(envelope);
@@ -606,6 +658,7 @@ void MeshNode::HandleIncomingForRelay(const DeviceId& from_peer_id,
   record.expires_at_ms = envelope.expires_at_ms();
   record.hop_count = envelope.hop_count();
   record.max_hops = envelope.max_hops();
+  record.remaining_copies = envelope.spray_copies();
 
   if (!storage_.UpsertRelay(record)) {
     EmitEvent("storage_error", "Failed to persist relay record", from_peer_id,
@@ -626,6 +679,8 @@ void MeshNode::SendReceipt(const DeviceId& recipient_id, const MessageId& acked_
   const int64_t now_ms = clock_.NowMs();
   const int64_t expires_at_ms = now_ms + config_.default_ttl_ms;
   const uint32_t max_hops = std::clamp<uint32_t>(config_.default_max_hops, 1, kHardMaxHops);
+  const uint32_t initial_copies =
+      routing_strategy_->UsesCopyBudget() ? std::max<uint32_t>(1, config_.spray_initial_copies) : 0;
   const MessageId receipt_msg_id = CryptoEngine::GenerateUuidV4();
   const uint64_t seq = next_sequence_number_++;
 
@@ -648,6 +703,7 @@ void MeshNode::SendReceipt(const DeviceId& recipient_id, const MessageId& acked_
   header.set_max_hops(max_hops);
   header.set_payload_type(is_read ? firefly::wire::v1::PAYLOAD_TYPE_READ_RECEIPT
                                   : firefly::wire::v1::PAYLOAD_TYPE_DELIVERY_RECEIPT);
+  header.set_spray_copies(initial_copies);
 
   auto encrypted = CryptoEngine::EncryptAndSign(
       identity_, contact->identity, header,
@@ -671,6 +727,7 @@ void MeshNode::SendReceipt(const DeviceId& recipient_id, const MessageId& acked_
   record.is_receipt = true;
   record.acked_message_id = acked_message_id;
   record.sequence_number = seq;
+  record.remaining_copies = initial_copies;
 
   storage_.UpsertOutgoing(record);
   RecordSeen(receipt_msg_id, expires_at_ms, now_ms);
@@ -707,20 +764,49 @@ void MeshNode::FlushOutgoing() {
     req.hop_count = 0;
     req.max_hops = record.max_hops;
     req.already_forwarded = &record.forwarded_peers;
+    req.message_id = record.message_id;
+    req.remaining_copies = record.remaining_copies;
+    req.now_ms = now_ms;
 
-    const auto next_hops = routing_strategy_->SelectNextHops(req, peers);
-    if (next_hops.empty()) {
+    const RoutingDecision decision = routing_strategy_->DecideNextHops(req, peers);
+    if (decision.hops.empty()) {
       continue;
     }
 
     bool sent_any = false;
-    for (const auto& peer_id : next_hops) {
-      if (transport_.SendPacket(peer_id, record.serialized_packet)) {
-        record.forwarded_peers.insert(peer_id);
+    bool parsed_base = false;
+    bool parse_failed = false;
+    firefly::wire::v1::MeshPacket base_packet;
+    for (const auto& action : decision.hops) {
+      const std::vector<uint8_t>* bytes_to_send = &record.serialized_packet;
+      std::vector<uint8_t> custom_bytes;
+      if (action.assigned_copies > 0) {
+        if (!parsed_base) {
+          if (!base_packet.ParseFromArray(record.serialized_packet.data(),
+                                          static_cast<int>(record.serialized_packet.size())) ||
+              !base_packet.has_envelope()) {
+            parse_failed = true;
+            break;
+          }
+          parsed_base = true;
+        }
+        base_packet.mutable_envelope()->set_spray_copies(action.assigned_copies);
+        custom_bytes = SerializePacket(base_packet);
+        bytes_to_send = &custom_bytes;
+      }
+
+      if (transport_.SendPacket(action.peer_id, *bytes_to_send)) {
+        record.forwarded_peers.insert(action.peer_id);
         sent_any = true;
       }
     }
+    if (parse_failed) {
+      SetOutgoingState(record, MessageState::Failed);
+      stats_.dropped_malformed += 1;
+      continue;
+    }
     if (sent_any) {
+      record.remaining_copies = decision.remaining_copies_after;
       if (record.state == MessageState::Queued) {
         record.state = MessageState::Sending;
         storage_.UpsertOutgoing(record);
@@ -764,9 +850,12 @@ void MeshNode::FlushRelay() {
     req.hop_count = record.hop_count;
     req.max_hops = record.max_hops;
     req.already_forwarded = &record.forwarded_peers;
+    req.message_id = record.message_id;
+    req.remaining_copies = record.remaining_copies;
+    req.now_ms = now_ms;
 
-    const auto next_hops = routing_strategy_->SelectNextHops(req, peers);
-    if (next_hops.empty()) {
+    const RoutingDecision decision = routing_strategy_->DecideNextHops(req, peers);
+    if (decision.hops.empty()) {
       continue;
     }
 
@@ -779,17 +868,26 @@ void MeshNode::FlushRelay() {
       continue;
     }
     packet.mutable_envelope()->set_hop_count(record.hop_count + 1);
-    const std::vector<uint8_t> forwarded_bytes = SerializePacket(packet);
+    const std::vector<uint8_t> base_forwarded_bytes = SerializePacket(packet);
 
     bool sent_any = false;
-    for (const auto& peer_id : next_hops) {
-      if (transport_.SendPacket(peer_id, forwarded_bytes)) {
-        record.forwarded_peers.insert(peer_id);
+    for (const auto& action : decision.hops) {
+      const std::vector<uint8_t>* bytes_to_send = &base_forwarded_bytes;
+      std::vector<uint8_t> custom_bytes;
+      if (action.assigned_copies > 0) {
+        packet.mutable_envelope()->set_spray_copies(action.assigned_copies);
+        custom_bytes = SerializePacket(packet);
+        bytes_to_send = &custom_bytes;
+      }
+
+      if (transport_.SendPacket(action.peer_id, *bytes_to_send)) {
+        record.forwarded_peers.insert(action.peer_id);
         stats_.messages_relayed += 1;
         sent_any = true;
       }
     }
     if (sent_any) {
+      record.remaining_copies = decision.remaining_copies_after;
       storage_.UpsertRelay(record);
       EmitEvent("relayed", "Forwarded encrypted relay envelope", {}, record.message_id);
     }

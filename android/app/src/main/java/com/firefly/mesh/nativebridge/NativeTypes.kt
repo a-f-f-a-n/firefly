@@ -136,5 +136,6 @@ data class NodeConfigDto(
     val maxClockSkewMs: Long = 5L * 60 * 1000,
     val rateLimitPacketsPerSec: Double = 50.0,
     val rateLimitBurst: Double = 100.0,
-    val sendReadReceipts: Boolean = false
+    val sendReadReceipts: Boolean = false,
+    val routingAlgorithm: Int = 0
 )

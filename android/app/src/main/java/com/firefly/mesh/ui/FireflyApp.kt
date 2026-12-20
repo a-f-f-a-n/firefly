@@ -233,7 +233,8 @@ fun FireflyApp(viewModel: MainViewModel) {
             snackbarHostState = snackbarHostState,
             snackbarIsError = activeSnackbarIsError,
             onBack = { settingsSubScreen = SettingsSubScreen.NONE },
-            onRefresh = viewModel::refreshStats
+            onRefresh = viewModel::refreshStats,
+            routingAlgorithm = resourceSettings.routingAlgorithm
         )
         return
     }

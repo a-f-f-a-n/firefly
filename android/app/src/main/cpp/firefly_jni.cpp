@@ -152,6 +152,7 @@ struct JniCache {
   jfieldID config_rate_limit_packets_per_sec = nullptr;
   jfieldID config_rate_limit_burst = nullptr;
   jfieldID config_send_read_receipts = nullptr;
+  jfieldID config_routing_algorithm = nullptr;
 
   // NativeStorageBridge
   jclass storage_bridge_class = nullptr;
@@ -513,7 +514,9 @@ bool InitCache(JNIEnv* env) {
       !CacheField(env, g_cache.config_class, "rateLimitBurst", "D",
                   g_cache.config_rate_limit_burst) ||
       !CacheField(env, g_cache.config_class, "sendReadReceipts", "Z",
-                  g_cache.config_send_read_receipts)) {
+                  g_cache.config_send_read_receipts) ||
+      !CacheField(env, g_cache.config_class, "routingAlgorithm", "I",
+                  g_cache.config_routing_algorithm)) {
     return false;
   }
 
@@ -931,6 +934,23 @@ firefly::EvictionPolicy ToEvictionPolicy(jint policy) {
   }
 }
 
+firefly::RoutingAlgorithm ToRoutingAlgorithm(jint algorithm) {
+  switch (algorithm) {
+    case 0:
+      return firefly::RoutingAlgorithm::ControlledFlooding;
+    case 1:
+      return firefly::RoutingAlgorithm::Gossip;
+    case 2:
+      return firefly::RoutingAlgorithm::ShortestPath;
+    case 3:
+      return firefly::RoutingAlgorithm::SprayAndWait;
+    case 4:
+      return firefly::RoutingAlgorithm::Adaptive;
+    default:
+      return firefly::RoutingAlgorithm::ControlledFlooding;
+  }
+}
+
 firefly::NodeConfig FromNodeConfigDto(JNIEnv* env, jobject dto) {
   firefly::NodeConfig cfg;
   cfg.display_name = ReadStringField(env, dto, g_cache.config_display_name);
@@ -954,6 +974,8 @@ firefly::NodeConfig FromNodeConfigDto(JNIEnv* env, jobject dto) {
       env->GetDoubleField(dto, g_cache.config_rate_limit_packets_per_sec);
   cfg.rate_limit_burst = env->GetDoubleField(dto, g_cache.config_rate_limit_burst);
   cfg.send_read_receipts = env->GetBooleanField(dto, g_cache.config_send_read_receipts) == JNI_TRUE;
+  cfg.routing_algorithm =
+      ToRoutingAlgorithm(env->GetIntField(dto, g_cache.config_routing_algorithm));
   return cfg;
 }
 

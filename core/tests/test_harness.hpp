@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -69,11 +70,13 @@ class VirtualMesh {
   };
 
   using WiretapCallback = std::function<void(const WirePacket&)>;
+  using DropPredicate = std::function<bool(const DeviceId& from, const DeviceId& to)>;
 
   ManualClock clock;
   std::deque<WirePacket> in_flight;
   std::vector<WirePacket> wire_history;
   WiretapCallback wiretap;
+  DropPredicate should_drop;
 
   NodeEntry& AddNode(const std::string& label, NodeConfig config = {}) {
     auto entry = std::make_unique<NodeEntry>();
@@ -86,9 +89,7 @@ class VirtualMesh {
     const DeviceId id = entry->identity.public_identity.device_id;
     entry->transport = std::make_unique<VirtualTransport>(*this, id);
     entry->node = std::make_unique<MeshNode>(entry->identity, entry->config, entry->storage,
-                                             *entry->transport, clock,
-                                             std::make_unique<ControlledFloodingStrategy>(),
-                                             &entry->sink);
+                                             *entry->transport, clock, nullptr, &entry->sink);
     auto* raw = entry.get();
     nodes_.emplace(id, std::move(entry));
     return *raw;
@@ -174,6 +175,9 @@ class VirtualMesh {
     if (wiretap) {
       wiretap(pkt);
     }
+    if (should_drop && should_drop(from, to)) {
+      return true;
+    }
     in_flight.push_back(std::move(pkt));
     return true;
   }
@@ -190,6 +194,18 @@ class VirtualMesh {
                              peer_entry.node->Config().relay_enabled, clock.NowMs()});
     }
     return out;
+  }
+
+  void ExchangeBeacons(size_t rounds = 1) {
+    for (size_t round = 0; round < rounds; ++round) {
+      for (const auto& [id, entry] : nodes_) {
+        const auto beacon = entry->node->CreatePeerBeacon();
+        for (const auto& peer : ConnectedPeersFor(id)) {
+          EnqueueWirePacket(id, peer.device_id, beacon);
+        }
+      }
+      DeliverAll();
+    }
   }
 
   size_t DeliverAll(size_t max_steps = 1000) {
@@ -209,9 +225,7 @@ class VirtualMesh {
     auto& entry = Get(id);
     entry.node.reset();
     entry.node = std::make_unique<MeshNode>(entry.identity, entry.config, entry.storage,
-                                            *entry.transport, clock,
-                                            std::make_unique<ControlledFloodingStrategy>(),
-                                            &entry.sink);
+                                            *entry.transport, clock, nullptr, &entry.sink);
     entry.node->RecoverFromStorage();
   }
 

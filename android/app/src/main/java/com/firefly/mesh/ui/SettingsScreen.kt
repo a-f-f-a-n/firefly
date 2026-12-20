@@ -65,6 +65,7 @@ import com.firefly.mesh.settings.EffectiveResourcePolicy
 import com.firefly.mesh.settings.EvictionPolicyOption
 import com.firefly.mesh.settings.RelayDashboardSnapshot
 import com.firefly.mesh.settings.ResourceSettings
+import com.firefly.mesh.settings.RoutingAlgorithmOption
 import com.firefly.mesh.ui.theme.FireflyAmber
 import com.firefly.mesh.ui.theme.FireflyVerifiedGreen
 import kotlin.math.roundToInt
@@ -330,6 +331,39 @@ fun SettingsScreen(
                         )
                     }
                 }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
+
+                Text(
+                    text = "Routing algorithm",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    RoutingAlgorithmOption.entries.forEach { option ->
+                        FilterChip(
+                            selected = resourceSettings.routingAlgorithm == option,
+                            onClick = {
+                                onUpdateResourceSettings { it.copy(routingAlgorithm = option) }
+                            },
+                            enabled = !isBusy,
+                            label = { Text(option.label) }
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = resourceSettings.routingAlgorithm.summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 HorizontalDivider(
                     modifier = Modifier.padding(vertical = 12.dp),

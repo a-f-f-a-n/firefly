@@ -45,6 +45,16 @@ enum class EvictionPolicy {
   DropHighestHopCount,
 };
 
+enum class RoutingAlgorithm {
+  ControlledFlooding = 0,
+  Gossip = 1,
+  ShortestPath = 2,
+  SprayAndWait = 3,
+  Adaptive = 4,
+};
+
+std::string_view ToString(RoutingAlgorithm algorithm);
+
 enum class ErrorCode {
   Ok,
   InvalidArgument,
@@ -130,6 +140,7 @@ struct OutgoingRecord {
   MessageId acked_message_id;
   uint64_t sequence_number = 0;
   std::set<DeviceId> forwarded_peers;
+  uint32_t remaining_copies = 0;
 };
 
 struct RelayRecord {
@@ -144,6 +155,7 @@ struct RelayRecord {
   uint32_t hop_count = 0;
   uint32_t max_hops = 8;
   std::set<DeviceId> forwarded_peers;
+  uint32_t remaining_copies = 0;
 };
 
 struct DeliveredMessage {
@@ -187,6 +199,11 @@ struct NodeConfig {
   double rate_limit_packets_per_sec = 50.0;
   double rate_limit_burst = 100.0;
   bool send_read_receipts = false;
+  RoutingAlgorithm routing_algorithm = RoutingAlgorithm::ControlledFlooding;
+  double gossip_probability = 0.65;
+  uint32_t gossip_min_fanout = 1;
+  uint32_t spray_initial_copies = 6;
+  uint64_t routing_seed = 0;
 };
 
 struct NodeStats {

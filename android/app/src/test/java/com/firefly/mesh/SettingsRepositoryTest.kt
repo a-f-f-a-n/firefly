@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.firefly.mesh.settings.EvictionPolicyOption
 import com.firefly.mesh.settings.ResourceSettings
+import com.firefly.mesh.settings.RoutingAlgorithmOption
 import com.firefly.mesh.settings.SettingsRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -32,7 +33,8 @@ class SettingsRepositoryTest {
                 discoveryIntervalSec = 1, // clamps to 5
                 lowBatterySuspendEnabled = true,
                 lowBatteryThresholdPercent = 90, // clamps to 30
-                sendReadReceipts = true
+                sendReadReceipts = true,
+                routingAlgorithm = RoutingAlgorithmOption.ADAPTIVE
             )
         }
         assertEquals(200, updated.maxRelayStorageMb)
@@ -40,6 +42,7 @@ class SettingsRepositoryTest {
         assertEquals(16, updated.maxHopCount)
         assertEquals(5, updated.discoveryIntervalSec)
         assertEquals(30, updated.lowBatteryThresholdPercent)
+        assertEquals(RoutingAlgorithmOption.ADAPTIVE, updated.routingAlgorithm)
 
         // Reload via fresh repository instance to verify persistence.
         val reloaded = SettingsRepository(context).settingsFlow.value
@@ -53,6 +56,7 @@ class SettingsRepositoryTest {
         assertEquals(16, cfg.defaultMaxHops)
         assertEquals(2, cfg.relayEvictionPolicy)
         assertTrue(cfg.sendReadReceipts)
+        assertEquals(4, cfg.routingAlgorithm)
 
         repo.resetDefaults()
         assertEquals(ResourceSettings(), repo.settingsFlow.value)

@@ -22,4 +22,20 @@ std::string_view ToString(MessageState state) {
   return "Unknown";
 }
 
+std::string_view ToString(RoutingAlgorithm algorithm) {
+  switch (algorithm) {
+    case RoutingAlgorithm::ControlledFlooding:
+      return "controlled_flooding";
+    case RoutingAlgorithm::Gossip:
+      return "gossip";
+    case RoutingAlgorithm::ShortestPath:
+      return "shortest_path";
+    case RoutingAlgorithm::SprayAndWait:
+      return "spray_and_wait";
+    case RoutingAlgorithm::Adaptive:
+      return "adaptive";
+  }
+  return "controlled_flooding";
+}
+
 }  // namespace firefly

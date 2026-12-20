@@ -16,6 +16,24 @@ enum class EvictionPolicyOption(val ordinalValue: Int, val label: String) {
     }
 }
 
+enum class RoutingAlgorithmOption(
+    val ordinalValue: Int,
+    val label: String,
+    val summary: String
+) {
+    CONTROLLED_FLOODING(0, "Flooding", "Forwards to all eligible relay peers for maximum reliability"),
+    GOSSIP(1, "Gossip", "Probabilistic forwarding to cut duplicate traffic in dense meshes"),
+    SHORTEST_PATH(2, "Shortest Path", "Uses distance-vector route hints to pick the fewest hops"),
+    SPRAY_AND_WAIT(3, "Spray & Wait", "Caps message copies for delay-tolerant disconnected networks"),
+    ADAPTIVE(4, "Adaptive", "Scores peers by signal strength, stability, and delivery success");
+
+    companion object {
+        fun fromOrdinalValue(value: Int): RoutingAlgorithmOption {
+            return entries.firstOrNull { it.ordinalValue == value } ?: CONTROLLED_FLOODING
+        }
+    }
+}
+
 data class ResourceSettings(
     val batterySavingMode: Boolean = false,
     val maxRelayStorageMb: Int = 50,
@@ -25,7 +43,8 @@ data class ResourceSettings(
     val discoveryIntervalSec: Int = 15,
     val lowBatterySuspendEnabled: Boolean = true,
     val lowBatteryThresholdPercent: Int = 15,
-    val sendReadReceipts: Boolean = false
+    val sendReadReceipts: Boolean = false,
+    val routingAlgorithm: RoutingAlgorithmOption = RoutingAlgorithmOption.CONTROLLED_FLOODING
 )
 
 data class BatteryStatus(

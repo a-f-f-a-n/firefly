@@ -10,7 +10,7 @@ An offline, decentralized, delay-tolerant mesh messaging application that enable
 | **Phase 2** | Android foundation: Kotlin/Compose scaffold, JNI/NDK bridge, Room/SQLite persistence (all 10 tables), Android Keystore, offline identity & QR verification | Complete |
 | **Phase 3** | BLE discovery/GATT transport, foreground service, direct & multi-hop messaging UI (Chats, Conversation, Nearby, Message Details), and physical test playbook | Complete |
 | **Phase 4** | Resource management, battery-saving mode, low-battery auto-suspension, live network map, relay dashboard, settings, and diagnostics | Complete |
-| **Phase 5** | Advanced routing strategies (Gossip, Shortest-Path, Spray and Wait, Adaptive) and comparative benchmarks | Planned |
+| **Phase 5** | Advanced routing strategies (Gossip, Shortest-Path, Spray and Wait, Adaptive), comparative benchmarks, JNI/Android selector | Complete |
 | **Phase 6** | Offline group communication and Wi-Fi Direct chunked file transfers | Planned |
 | **Phase 7** | Large-scale network simulator (up to 1,000 virtual nodes) reusing the exact same C++20 core | Planned |
 
@@ -29,6 +29,7 @@ An offline, decentralized, delay-tolerant mesh messaging application that enable
   - [`docs/PROTOCOL.md`](docs/PROTOCOL.md)
   - [`docs/SECURITY_PRIVACY.md`](docs/SECURITY_PRIVACY.md)
   - [`docs/PHYSICAL_TEST_PLAYBOOK.md`](docs/PHYSICAL_TEST_PLAYBOOK.md)
+  - [`docs/ROUTING_BENCHMARKS.md`](docs/ROUTING_BENCHMARKS.md)
 
 ## Dependencies
 

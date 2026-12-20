@@ -25,6 +25,7 @@ class SettingsRepository(context: Context) {
                 .putBoolean(KEY_LOW_BATTERY_SUSPEND_ENABLED, next.lowBatterySuspendEnabled)
                 .putInt(KEY_LOW_BATTERY_THRESHOLD_PERCENT, next.lowBatteryThresholdPercent)
                 .putBoolean(KEY_SEND_READ_RECEIPTS, next.sendReadReceipts)
+                .putInt(KEY_ROUTING_ALGORITHM, next.routingAlgorithm.ordinalValue)
                 .apply()
             _settingsFlow.value = next
             next
@@ -49,7 +50,8 @@ class SettingsRepository(context: Context) {
             maxRelayStorageBytes = clamped.maxRelayStorageMb.toLong() * BYTES_PER_MB,
             relayEnabled = effectiveRelayEnabled,
             relayEvictionPolicy = clamped.evictionPolicy.ordinalValue,
-            sendReadReceipts = clamped.sendReadReceipts
+            sendReadReceipts = clamped.sendReadReceipts,
+            routingAlgorithm = clamped.routingAlgorithm.ordinalValue
         )
     }
 
@@ -88,6 +90,9 @@ class SettingsRepository(context: Context) {
                 sendReadReceipts = prefs.getBoolean(
                     KEY_SEND_READ_RECEIPTS,
                     defaults.sendReadReceipts
+                ),
+                routingAlgorithm = RoutingAlgorithmOption.fromOrdinalValue(
+                    prefs.getInt(KEY_ROUTING_ALGORITHM, defaults.routingAlgorithm.ordinalValue)
                 )
             )
         )
@@ -117,5 +122,6 @@ class SettingsRepository(context: Context) {
         private const val KEY_LOW_BATTERY_SUSPEND_ENABLED = "low_battery_suspend_enabled"
         private const val KEY_LOW_BATTERY_THRESHOLD_PERCENT = "low_battery_threshold_percent"
         private const val KEY_SEND_READ_RECEIPTS = "send_read_receipts"
+        private const val KEY_ROUTING_ALGORITHM = "routing_algorithm"
     }
 }

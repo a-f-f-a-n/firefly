@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "firefly/clock.hpp"
@@ -19,9 +20,7 @@ namespace firefly {
 class MeshNode {
  public:
   MeshNode(IdentityKeyPair identity, NodeConfig config, IStorage& storage, ITransport& transport,
-           IClock& clock,
-           std::unique_ptr<IRoutingStrategy> routing_strategy =
-               std::make_unique<ControlledFloodingStrategy>(),
+           IClock& clock, std::unique_ptr<IRoutingStrategy> routing_strategy = nullptr,
            IEventSink* event_sink = nullptr);
 
   const PublicIdentity& Identity() const { return identity_.public_identity; }
@@ -29,6 +28,8 @@ class MeshNode {
 
   const NodeConfig& Config() const { return config_; }
   void UpdateConfig(const NodeConfig& config);
+  void SetRoutingStrategy(std::unique_ptr<IRoutingStrategy> strategy);
+  std::string_view RoutingStrategyName() const;
 
   const NodeStats& Stats() const { return stats_; }
 

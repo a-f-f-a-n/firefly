@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.firefly.mesh.data.db.RelayQueueEntity
 import com.firefly.mesh.nativebridge.NativeNodeStats
 import com.firefly.mesh.settings.RelayDashboardSnapshot
+import com.firefly.mesh.settings.RoutingAlgorithmOption
 import com.firefly.mesh.ui.theme.FireflyAmber
 import com.firefly.mesh.ui.theme.FireflyError
 import com.firefly.mesh.ui.theme.FireflyVerifiedGreen
@@ -83,6 +84,7 @@ fun RelayDashboardScreen(
     snackbarIsError: Boolean,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
+    routingAlgorithm: RoutingAlgorithmOption = RoutingAlgorithmOption.CONTROLLED_FLOODING,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -287,6 +289,10 @@ fun RelayDashboardScreen(
                             StatusChip(
                                 label = "Interval ${policy.discoveryIntervalSec}s",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            StatusChip(
+                                label = "Routing: ${routingAlgorithm.label}",
+                                color = FireflyAmber
                             )
                         }
 

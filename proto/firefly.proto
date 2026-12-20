@@ -50,6 +50,11 @@ message MessageEnvelope {
   uint32 spray_copies = 14;
 }
 
+message RouteHint {
+  string destination_id = 1;
+  uint32 hop_count = 2;
+}
+
 message PeerBeacon {
   uint32 protocol_version = 1;
   string device_id = 2;
@@ -60,6 +65,7 @@ message PeerBeacon {
   int64 timestamp_ms = 7;
   // 0-100, or 255 for unknown.
   uint32 battery_percent = 8;
+  repeated RouteHint known_routes = 9;
 }
 
 message MeshPacket {
